@@ -37,6 +37,8 @@ const recStatus = $("rec-status");
 const blocksBox = $("blocks-box");
 const blocksEl = $("blocks");
 const blocksTitle = $("blocks-title");
+const ptzToggle = $("ptz-toggle");
+const ptzPad = $("ptz-pad");
 
 let cameras = [];
 let currentCam = null;
@@ -103,9 +105,86 @@ function showLive() {
   pauseBtn.hidden = true;
   downloadBtn.hidden = true;
   saveBtn.hidden = false;
+  showPtz();
   renderHours();
   renderBlocks();
 }
+
+// Pan/tilt, for cameras the hub found to have it, on live view only. While a
+// button is held the move is repeated; the hub stops the camera by itself if
+// the repeats stop arriving (a dropped connection can't leave it turning).
+const PTZ_REPEAT_MS = 400;
+let ptzOn = false; // pad shown (the toggle), kept across cameras
+let ptzHeld = null; // { cam, move, timer, button } while a button is down
+
+function showPtz() {
+  ptzStop();
+  const can = !!currentCam?.ptz && playingIndex === -1;
+  ptzToggle.hidden = !can;
+  ptzToggle.setAttribute("aria-pressed", String(ptzOn));
+  ptzPad.hidden = !(can && ptzOn);
+}
+
+function ptzSend(camId, move) {
+  return fetch(`/api/ptz?camera=${encodeURIComponent(camId)}&move=${move}`, { method: "POST" }).then((r) => {
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  });
+}
+
+function ptzFailed() {
+  const before = statusEl.textContent;
+  statusEl.textContent = t("moveFailed");
+  setTimeout(() => {
+    if (statusEl.textContent === t("moveFailed")) statusEl.textContent = before;
+  }, 4000);
+}
+
+function ptzStart(move, button) {
+  ptzStop();
+  const cam = currentCam.id;
+  button.classList.add("held");
+  const send = () => ptzSend(cam, move);
+  send().catch(() => {
+    ptzStop();
+    ptzFailed();
+  });
+  ptzHeld = { cam, move, button, timer: setInterval(() => send().catch(() => {}), PTZ_REPEAT_MS) };
+}
+
+function ptzStop() {
+  if (!ptzHeld) return;
+  clearInterval(ptzHeld.timer);
+  ptzHeld.button.classList.remove("held");
+  ptzSend(ptzHeld.cam, "stop").catch(() => {});
+  ptzHeld = null;
+}
+
+ptzToggle.addEventListener("click", () => {
+  ptzOn = !ptzOn;
+  showPtz();
+});
+for (const btn of ptzPad.querySelectorAll(".ptz-btn")) {
+  btn.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    btn.setPointerCapture(e.pointerId);
+    ptzStart(btn.dataset.move, btn);
+  });
+  for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) btn.addEventListener(ev, ptzStop);
+  btn.addEventListener("contextmenu", (e) => e.preventDefault()); // long press on phones
+  btn.addEventListener("keydown", (e) => {
+    if ((e.key === " " || e.key === "Enter") && !e.repeat) {
+      e.preventDefault();
+      ptzStart(btn.dataset.move, btn);
+    }
+  });
+  btn.addEventListener("keyup", (e) => {
+    if (e.key === " " || e.key === "Enter") ptzStop();
+  });
+  btn.addEventListener("blur", ptzStop);
+}
+document.addEventListener("visibilitychange", () => document.hidden && ptzStop());
+window.addEventListener("blur", ptzStop);
 
 function renderDays() {
   const today = new Date();
@@ -252,6 +331,7 @@ function playIndex(i) {
   pauseBtn.hidden = false;
   saveBtn.hidden = true;
   downloadBtn.hidden = false;
+  showPtz();
   // The selected hour/block and the camera's own clock show the time; the
   // bar shows the seek bar instead of a title.
   stageTitle.hidden = true;

@@ -43,6 +43,11 @@ object Icons {
         "M18.5 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z",
         "M10.5 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z",
     )
+    val Move = stroke("move", "M12 3v18M3 12h18", "M9 6l3-3 3 3M9 18l3 3 3-3", "M6 9l-3 3 3 3M18 9l3 3-3 3")
+    val Up = stroke("up", "M6 15l6-6 6 6")
+    val Down = stroke("down", "M6 9l6 6 6-6")
+    val Left = stroke("left", "M15 6l-6 6 6 6")
+    val Right = stroke("right", "M9 6l6 6-6 6")
     val Pause = filled("pause", "M6 4h4v16H6zM14 4h4v16h-4z")
     val Play = filled("play", "M7 4l13 8-13 8z")
 }

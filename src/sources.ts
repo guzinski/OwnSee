@@ -17,6 +17,8 @@ export interface Camera {
   name: string;
   channel: number;
   streams: Stream[];
+  /** Force pan/tilt controls on or off; unset means detect (see ptz.ts). */
+  ptz?: boolean;
 }
 
 export interface Source {

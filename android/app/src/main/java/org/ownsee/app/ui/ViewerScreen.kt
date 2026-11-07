@@ -45,6 +45,17 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.material3.Icon
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.isActive
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -90,6 +101,7 @@ fun ViewerScreen(hub: HubClient, camera: CameraInfo, onBack: () -> Unit) {
     var playback by remember { mutableStateOf<Playback?>(null) }
     var current by remember { mutableStateOf<Int?>(null) } // playing segment
     var paused by remember { mutableStateOf(false) }
+    var ptzOn by remember { mutableStateOf(false) } // pan/tilt pad shown
 
     LaunchedEffect(date, attempt) {
         segments = Load.Loading
@@ -164,6 +176,7 @@ fun ViewerScreen(hub: HubClient, camera: CameraInfo, onBack: () -> Unit) {
                         .clickable(remember { MutableInteractionSource() }, indication = null) { chrome = !chrome },
                 )
             }
+            val showPad = ptzOn && camera.ptz && playback == null
             if (!landscape || chrome) {
                 VideoControls(
                     hub, camera,
@@ -176,8 +189,15 @@ fun ViewerScreen(hub: HubClient, camera: CameraInfo, onBack: () -> Unit) {
                     onPause = { paused = !paused },
                     onLive = goLive,
                     onFullScreen = toggleFullScreen,
+                    ptzOn = ptzOn,
+                    onPtz = { ptzOn = !ptzOn },
                     modifier = Modifier.matchParentSize(),
                 )
+            }
+            // Landscape: over the right edge, and kept while the other controls
+            // hide, so a held move isn't cut off.
+            if (landscape && showPad) {
+                PtzPad(hub, camera, Modifier.align(Alignment.CenterEnd).padding(end = 16.dp))
             }
         }
 
@@ -191,6 +211,11 @@ fun ViewerScreen(hub: HubClient, camera: CameraInfo, onBack: () -> Unit) {
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
+                // Portrait: below the video, which is too short to hold it
+                // without covering the controls.
+                if (playback == null && ptzOn && camera.ptz) {
+                    PtzPad(hub, camera, Modifier.align(Alignment.CenterHorizontally))
+                }
                 DayStrip(date, today) {
                     date = it
                     goLive()
@@ -224,6 +249,8 @@ private fun VideoControls(
     onPause: () -> Unit,
     onLive: () -> Unit,
     onFullScreen: () -> Unit,
+    ptzOn: Boolean,
+    onPtz: () -> Unit,
     modifier: Modifier,
 ) {
     Box(modifier) {
@@ -279,6 +306,9 @@ private fun VideoControls(
                 } else {
                     Spacer(Modifier.weight(1f))
                 }
+                if (seg == null && camera.ptz) {
+                    RoundIconButton(Icons.Move, stringResource(R.string.move_camera), onPtz, selected = ptzOn)
+                }
                 if (seg == null) SaveFrameButton(hub, camera) else DownloadButton(hub, camera, seg)
                 RoundIconButton(Icons.FullScreen, stringResource(R.string.full_screen), onFullScreen)
             }
@@ -325,6 +355,70 @@ private fun RecordingSeekBar(player: ExoPlayer, durationMs: Long) {
         ),
         modifier = Modifier.fillMaxWidth().height(28.dp),
     )
+}
+
+/** Up, left/right, down. Hold a button to move the camera. */
+@Composable
+private fun PtzPad(hub: HubClient, camera: CameraInfo, modifier: Modifier = Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        PtzButton(hub, camera, "up", Icons.Up, stringResource(R.string.move_up))
+        Row(horizontalArrangement = Arrangement.spacedBy(48.dp)) {
+            PtzButton(hub, camera, "left", Icons.Left, stringResource(R.string.move_left))
+            PtzButton(hub, camera, "right", Icons.Right, stringResource(R.string.move_right))
+        }
+        PtzButton(hub, camera, "down", Icons.Down, stringResource(R.string.move_down))
+    }
+}
+
+/**
+ * Moves while pressed. The move is repeated every 400 ms because the hub stops
+ * the camera by itself when repeats stop coming; release sends "stop" after
+ * the last request has finished, so the stop can't overtake the start.
+ */
+@Composable
+private fun PtzButton(hub: HubClient, camera: CameraInfo, move: String, icon: ImageVector, label: String) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var held by remember { mutableStateOf(false) }
+    val failed = stringResource(R.string.move_failed)
+    Box(
+        Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .background(if (held) Ink else Color.White.copy(alpha = 0.9f))
+            .semantics {
+                contentDescription = label
+                role = Role.Button
+            }
+            .pointerInput(camera.id, move) {
+                detectTapGestures(onPress = {
+                    held = true
+                    val job = scope.launch(Dispatchers.IO) {
+                        val ok = runCatching { hub.ptz(camera.id, move) }.isSuccess
+                        if (!ok) {
+                            withContext(Dispatchers.Main) { Toast.makeText(ctx, failed, Toast.LENGTH_SHORT).show() }
+                            return@launch
+                        }
+                        while (isActive) {
+                            delay(400)
+                            runCatching { hub.ptz(camera.id, move) }
+                        }
+                    }
+                    try {
+                        tryAwaitRelease()
+                    } finally {
+                        held = false
+                        scope.launch(Dispatchers.IO + NonCancellable) {
+                            job.cancelAndJoin()
+                            runCatching { hub.ptz(camera.id, "stop") }
+                        }
+                    }
+                })
+            },
+        Alignment.Center,
+    ) {
+        Icon(icon, null, tint = if (held) Color.White else Ink, modifier = Modifier.size(22.dp))
+    }
 }
 
 @Composable

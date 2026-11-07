@@ -83,4 +83,10 @@
         <item quantity="one">The camera is live, which uses more data.</item>
         <item quantity="other">All %d cameras are live, which uses more data.</item>
     </plurals>
+    <string name="move_camera">Move camera</string>
+    <string name="move_up">Move up</string>
+    <string name="move_down">Move down</string>
+    <string name="move_left">Move left</string>
+    <string name="move_right">Move right</string>
+    <string name="move_failed">Couldn\'t move the camera.</string>
 </resources>

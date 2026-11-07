@@ -205,7 +205,7 @@ hub, which offers it under Phones → "Get the app" (`/app/ownsee.apk`).
 
 - **M0 — Risk check** ✅ Proven: one NVR login, 5 cameras, browser-ready video via go2rtc.
 - **M1 — MVP web view** 🚧 Live grid, fullscreen, main/sub toggle, LAN access. *(this)*
-- **M2 — Daily use** PTZ, snapshots, authentication, settings, one-command install.
+- **M2 — Daily use** 🚧 PTZ ✅ (auto-detected, hold-to-move on web and app), snapshots, authentication, settings, one-command install.
 - **M3 — Phone + remote** ✅ HTTPS through your own VPS, per-device client certificates, QR pairing, revocation. Next: web login for the LAN page, run as a service.
 - **M4 — Events** ONVIF motion events; local browser notifications.
 - **M5 — Recording/playback** Browse NVR recordings (DVRIP playback) + hub recording.

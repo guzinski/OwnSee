@@ -14,6 +14,8 @@ data class CameraInfo(
     val name: String,
     val channel: Int,
     val streams: List<StreamRef>,
+    /** The hub found pan/tilt on this camera (see /api/ptz). */
+    val ptz: Boolean = false,
 ) {
     /** The stream of the given quality, or any stream if that one is missing. */
     fun stream(quality: String): StreamRef? =
@@ -64,6 +66,7 @@ class HubClient(
                     id = c.getString("id"),
                     name = c.getString("name"),
                     channel = c.optInt("channel"),
+                    ptz = c.optBoolean("ptz", false),
                     streams = (0 until st.length()).map {
                         val s = st.getJSONObject(it)
                         StreamRef(s.getString("id"), s.getString("quality"))
@@ -101,6 +104,25 @@ class HubClient(
 
     /** The same recording as a file download (see Downloads). */
     fun downloadUrl(cameraId: String, seg: Segment): String = playbackUrl(cameraId, seg) + "&download=1"
+
+    /**
+     * Pan/tilt: move = "up", "down", "left", "right" or "stop". Repeat a move
+     * while the button is held (the hub stops the camera if repeats stop
+     * coming); send "stop" on release.
+     */
+    fun ptz(cameraId: String, move: String) {
+        val conn = URL("$baseUrl/api/ptz?camera=${enc(cameraId)}&move=${enc(move)}").openConnection() as HttpURLConnection
+        conn.requestMethod = "POST"
+        conn.connectTimeout = 5_000
+        conn.readTimeout = 8_000
+        try {
+            val code = conn.responseCode
+            if (code == 401) throw IOException(notPaired)
+            if (code !in 200..299) throw IOException("HTTP $code")
+        } finally {
+            conn.disconnect()
+        }
+    }
 
     private fun get(path: String): String {
         val conn = URL(baseUrl + path).openConnection() as HttpURLConnection

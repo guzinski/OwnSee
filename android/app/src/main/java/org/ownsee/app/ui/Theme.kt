@@ -102,17 +102,19 @@ fun RoundIconButton(
     modifier: Modifier = Modifier,
     size: Dp = 48.dp,
     enabled: Boolean = true,
+    /** A toggle that is on: drawn dark. */
+    selected: Boolean = false,
 ) {
     Box(
         modifier
             .size(size)
             .alpha(if (enabled) 1f else 0.55f)
             .clip(CircleShape)
-            .background(Color.White)
+            .background(if (selected) Ink else Color.White)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         Alignment.Center,
     ) {
-        Icon(icon, label, tint = Ink, modifier = Modifier.size(22.dp))
+        Icon(icon, label, tint = if (selected) Color.White else Ink, modifier = Modifier.size(22.dp))
     }
 }
 

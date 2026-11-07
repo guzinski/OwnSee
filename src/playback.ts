@@ -4,13 +4,13 @@ import { DvripClient, codecString, detectCodec, type Frame, type Recording } fro
 import { Retimer, TsWriter } from "./mpegts.ts";
 import { expandEnv, loadSources } from "./sources.ts";
 
-interface Target { host: string; port: number; channel: number; name: string; user: string; pass: string }
+export interface Target { host: string; port: number; channel: number; name: string; user: string; pass: string }
 
 /** Resolve a camera id (e.g. "cam0") to its NVR address, channel and login,
  *  from data/sources.json, the same place live view gets it. Port and login
  *  come from the camera's stream URL, so each source can have its own
  *  (`${NVR2_PASS}`, say); a URL without a login falls back to NVR_USER/NVR_PASS. */
-function targetOf(cameraId: string): Target | null {
+export function targetOf(cameraId: string): Target | null {
   for (const s of loadSources())
     for (const c of s.cameras) {
       if (c.id !== cameraId) continue;

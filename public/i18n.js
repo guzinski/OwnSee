@@ -89,6 +89,12 @@ const MESSAGES = {
     wrongPassword: "Wrong password.",
     tooManyTries: "Too many tries. Wait {seconds} seconds.",
     noPassword: "No password is set yet. On the hub computer, run: bash scripts/set-password.sh",
+    moveCamera: "Move camera",
+    moveUp: "Move up",
+    moveDown: "Move down",
+    moveLeft: "Move left",
+    moveRight: "Move right",
+    moveFailed: "Couldn't move the camera.",
   },
   "pt-BR": {
     title: "OwnSee",
@@ -175,6 +181,12 @@ const MESSAGES = {
     wrongPassword: "Senha incorreta.",
     tooManyTries: "Muitas tentativas. Aguarde {seconds} segundos.",
     noPassword: "Nenhuma senha definida ainda. No computador do hub, execute: bash scripts/set-password.sh",
+    moveCamera: "Mover câmera",
+    moveUp: "Mover para cima",
+    moveDown: "Mover para baixo",
+    moveLeft: "Mover para a esquerda",
+    moveRight: "Mover para a direita",
+    moveFailed: "Não foi possível mover a câmera.",
   },
 };
 

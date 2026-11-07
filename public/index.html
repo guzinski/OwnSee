@@ -24,6 +24,20 @@
         <div id="stage-mount" class="stage-mount"></div>
         <span id="live-pill" class="live-pill" data-i18n="live"></span>
         <button type="button" id="back-live" class="back-live" data-i18n="backToLive" hidden></button>
+        <div id="ptz-pad" class="ptz-pad" role="group" data-i18n-label="moveCamera" hidden>
+          <button type="button" class="ptz-btn ptz-up" data-move="up" data-i18n-label="moveUp" title="">
+            <svg viewBox="0 0 24 24" class="line" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>
+          </button>
+          <button type="button" class="ptz-btn ptz-left" data-move="left" data-i18n-label="moveLeft" title="">
+            <svg viewBox="0 0 24 24" class="line" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
+          </button>
+          <button type="button" class="ptz-btn ptz-right" data-move="right" data-i18n-label="moveRight" title="">
+            <svg viewBox="0 0 24 24" class="line" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+          </button>
+          <button type="button" class="ptz-btn ptz-down" data-move="down" data-i18n-label="moveDown" title="">
+            <svg viewBox="0 0 24 24" class="line" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+        </div>
         <div class="stage-bar">
           <button type="button" id="pause" class="round" data-i18n-label="pause" hidden>
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path id="pause-icon" d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>
@@ -33,6 +47,9 @@
             <input type="range" id="seek" min="0" max="300" step="0.1" value="0" data-i18n-label="position">
             <span id="seek-time" class="seek-time">0:00 / 5:00</span>
           </div>
+          <button type="button" id="ptz-toggle" class="round" aria-pressed="false" data-i18n-label="moveCamera" title="" hidden>
+            <svg viewBox="0 0 24 24" class="line" aria-hidden="true"><path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg>
+          </button>
           <button type="button" id="save-photo" class="round" data-i18n-label="savePhoto" title="">
             <svg viewBox="0 0 24 24" class="line" aria-hidden="true"><path d="M5 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2z"/><path d="M15.5 13.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0z"/><path d="M8 7l2-3h4l2 3"/></svg>
           </button>

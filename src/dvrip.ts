@@ -12,7 +12,25 @@ const MSG = {
   PLAY_CLAIM: 1424,
   PLAY_START: 1420,
   PLAY_DATA: 1426,
+  CONFIG_GET: 1042,
+  PTZ: 1400,
 } as const;
+
+/** Pan/tilt directions the NVR's PTZ command understands. */
+export const PTZ_COMMANDS = {
+  up: "DirectionUp",
+  down: "DirectionDown",
+  left: "DirectionLeft",
+  right: "DirectionRight",
+} as const;
+export type PtzMove = keyof typeof PTZ_COMMANDS;
+
+/** Where the NVR reaches the camera on one of its channels. */
+export interface RemoteCamera {
+  host: string;
+  port: number;
+  protocol: string;
+}
 
 export interface Recording {
   begin: string; // "YYYY-MM-DD hh:mm:ss"
@@ -136,6 +154,53 @@ export class DvripClient {
     if (resp.Ret !== 100) throw new Error(`DVRIP login failed (Ret=${resp.Ret})`);
     this.session = parseInt(resp.SessionID, 16);
     if (Number.isInteger(resp.ChannelNum) && resp.ChannelNum > 0) this.channelCount = resp.ChannelNum;
+  }
+
+  /** The camera behind each NVR channel (index = channel), or null for an
+   *  empty or disabled channel. Only the address is kept: the NVR's reply
+   *  also holds the login it uses for each camera, which is dropped here. */
+  async remoteCameras(): Promise<(RemoteCamera | null)[]> {
+    const name = "NetWork.RemoteDeviceV3";
+    this.sock!.write(this.packet(MSG.CONFIG_GET, { Name: name, SessionID: this.sidHex }));
+    const resp = JSON.parse((await this.recvJson()).body);
+    if (resp.Ret !== 100 || !Array.isArray(resp[name])) throw new Error(`remote device query failed (Ret=${resp.Ret})`);
+    return resp[name].map((ch: { Enable?: boolean; Decoder?: Record<string, unknown>[] }) => {
+      const d = ch?.Decoder?.[0];
+      if (!ch?.Enable || !d?.Enable || typeof d.IPAddress !== "string") return null;
+      return { host: d.IPAddress, port: Number(d.Port) || 80, protocol: String(d.Protocol ?? "") };
+    });
+  }
+
+  /** Start (or, with start = false, stop) moving a channel's camera. The NVR
+   *  forwards it to the camera, so no camera login is needed. A started move
+   *  keeps going until stopped. */
+  async ptz(channel: number, move: PtzMove, start: boolean, speed = 5): Promise<void> {
+    this.sock!.write(
+      this.packet(MSG.PTZ, {
+        Name: "OPPTZControl",
+        SessionID: this.sidHex,
+        OPPTZControl: {
+          Command: PTZ_COMMANDS[move],
+          Parameter: {
+            AUX: { Number: 0, Status: "On" },
+            Channel: channel,
+            MenuOpts: "Enter",
+            POINT: { bottom: 0, left: 0, right: 0, top: 0 },
+            Pattern: "SetBegin",
+            Preset: start ? 65535 : -1, // 65535 starts the move, -1 stops it
+            Step: speed,
+            Tour: 0,
+          },
+        },
+      }),
+    );
+    const resp = JSON.parse((await this.recvJson()).body);
+    if (resp.Ret !== 100) throw new Error(`PTZ command failed (Ret=${resp.Ret})`);
+  }
+
+  /** True while the connection is open. */
+  get connected(): boolean {
+    return !!this.sock && !this.sock.destroyed;
   }
 
   /** List recordings for a channel between two Date instances. */

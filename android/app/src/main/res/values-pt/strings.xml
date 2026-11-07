@@ -83,4 +83,10 @@
         <item quantity="many">Todas as %d câmeras estão ao vivo, o que usa mais dados.</item>
         <item quantity="other">Todas as %d câmeras estão ao vivo, o que usa mais dados.</item>
     </plurals>
+    <string name="move_camera">Mover câmera</string>
+    <string name="move_up">Mover para cima</string>
+    <string name="move_down">Mover para baixo</string>
+    <string name="move_left">Mover para a esquerda</string>
+    <string name="move_right">Mover para a direita</string>
+    <string name="move_failed">Não foi possível mover a câmera.</string>
 </resources>

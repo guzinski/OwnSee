@@ -10,6 +10,7 @@ import { applyNvrTimezone, go2rtcApi, hubHost, hubPort, loadEnv } from "./config
 import { startGo2rtc, stopGo2rtc } from "./go2rtc.ts";
 import { ensureSources, loadSources } from "./sources.ts";
 import { handleRecordings, handlePlayback } from "./playback.ts";
+import { handlePtz, hasPtz, startPtzDetection } from "./ptz.ts";
 import { handlePairing } from "./pairing.ts";
 import { handleAppDist } from "./appdist.ts";
 import { handleAuth, isLoggedIn, isOpenPath } from "./auth.ts";
@@ -40,6 +41,7 @@ function sourcesView() {
       id: c.id,
       name: c.name,
       channel: c.channel,
+      ptz: hasPtz(c),
       streams: c.streams.map((st) => ({ id: st.id, quality: st.quality })),
     })),
   }));
@@ -132,6 +134,10 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, secur
       await handlePlayback(new URL(req.url!, "http://localhost"), res);
       return;
     }
+    if (path === "/api/ptz") {
+      await handlePtz(req, new URL(req.url!, "http://localhost"), res);
+      return;
+    }
     if (!secure && (path.startsWith("/api/pair/") || path.startsWith("/api/devices")))
       if (await handlePairing(req, res, path)) return;
     if ((path === "/api/app" || path.startsWith("/app/")) && handleAppDist(req, res, path, secure)) return;
@@ -218,6 +224,7 @@ if (!process.env.NVR_USER || !process.env.NVR_PASS)
 
 await ensureSources();
 void startGo2rtc();
+startPtzDetection();
 server.listen(hubPort(), hubHost(), () => {
   console.log(`[hub] listening on http://${hubHost()}:${hubPort()}`);
 });

@@ -149,6 +149,42 @@ svg.line { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: ro
   color: var(--ink);
 }
 .round svg { width: 22px; height: 22px; }
+.round[aria-pressed="true"] { background: var(--ink); color: var(--card); }
+
+/* Pan/tilt pad, over the right side of the live video. Hold a button to move. */
+.ptz-pad {
+  position: absolute;
+  right: 0.875rem;
+  top: 50%;
+  transform: translateY(-58%);
+  display: grid;
+  grid-template: repeat(3, 44px) / repeat(3, 44px);
+  gap: 2px;
+}
+.ptz-pad[hidden] { display: none; }
+.ptz-btn {
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--card) 82%, transparent);
+  color: var(--ink);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.ptz-btn svg { width: 22px; height: 22px; pointer-events: none; }
+.ptz-btn.held { background: var(--ink); color: var(--card); }
+.ptz-up { grid-area: 1 / 2; }
+.ptz-left { grid-area: 2 / 1; }
+.ptz-right { grid-area: 2 / 3; }
+.ptz-down { grid-area: 3 / 2; }
+/* A phone-width stage is short: keep the pad clear of the bottom bar. */
+@media (max-width: 600px) {
+  .ptz-pad { top: 0.75rem; transform: none; grid-template: repeat(3, 36px) / repeat(3, 36px); }
+  .ptz-btn svg { width: 18px; height: 18px; }
+}
 
 /* The other cameras */
 .grid {
