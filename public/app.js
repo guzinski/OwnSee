@@ -57,7 +57,14 @@ function makePlayer(streamId) {
   v.mode = PLAYER_MODE;
   v.background = true; // keep buffering when offscreen so tiles stay warm
   v.src = `/go2rtc/api/ws?src=${encodeURIComponent(streamId)}`;
-  if (v.video) v.video.muted = true; // open silent by default (camera audio off)
+  // Open silent by default (camera audio off). The component only creates its
+  // <video> when added to the page (oninit), so mute it there; setting it here
+  // would find no video yet and the sound would play.
+  const init = v.oninit.bind(v);
+  v.oninit = () => {
+    init();
+    v.video.muted = true;
+  };
   return v;
 }
 
