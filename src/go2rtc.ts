@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { resolve } from "node:path";
-import { DATA_DIR, GO2RTC_API, GO2RTC_BIN, ensureDataDir } from "./config.ts";
+import { DATA_DIR, ensureDataDir, go2rtcApi, go2rtcBin } from "./config.ts";
 import { loadSources, toGo2rtcStreams } from "./sources.ts";
 
 let proc: ChildProcess | null = null;
@@ -24,7 +24,7 @@ function killStaleGo2rtc(): number {
     if (Number(pid) === process.pid || Number(pid) === proc?.pid) continue;
     try {
       const argv = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0");
-      if (argv[0] === GO2RTC_BIN && argv.includes(CONFIG_PATH)) {
+      if (argv[0] === go2rtcBin() && argv.includes(CONFIG_PATH)) {
         process.kill(Number(pid), "SIGTERM");
         killed++;
       }
@@ -37,7 +37,7 @@ function killStaleGo2rtc(): number {
 
 /** Resolve once nothing is listening on go2rtc's API port (or after timeout). */
 async function waitPortFree(timeoutMs = 3000): Promise<void> {
-  const [host, port] = GO2RTC_API.split(":");
+  const [host, port] = go2rtcApi().split(":");
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const busy = await new Promise<boolean>((r) => {
@@ -56,7 +56,7 @@ function writeConfig(): string {
   ensureDataDir();
   const streams = toGo2rtcStreams(loadSources());
   const cfg = {
-    api: { listen: GO2RTC_API },
+    api: { listen: go2rtcApi() },
     rtsp: { listen: "" },
     srtp: { listen: "" },
     webrtc: { listen: "", candidates: [] as string[] },
@@ -80,7 +80,7 @@ export async function startGo2rtc(): Promise<void> {
   await waitPortFree();
   if (stopping) return;
 
-  proc = spawn(GO2RTC_BIN, ["-config", config], { stdio: "inherit" });
+  proc = spawn(go2rtcBin(), ["-config", config], { stdio: "inherit" });
   proc.on("exit", (code, signal) => {
     proc = null;
     if (stopping) return;
@@ -99,7 +99,7 @@ process.on("exit", () => {
 export async function reloadGo2rtc(): Promise<void> {
   writeConfig();
   try {
-    await fetch(`http://${GO2RTC_API}/api/restart`, { method: "POST" });
+    await fetch(`http://${go2rtcApi()}/api/restart`, { method: "POST" });
   } catch {
     /* if the API isn't up yet, the next start picks up the new config */
   }

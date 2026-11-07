@@ -6,9 +6,9 @@ import { existsSync } from "node:fs";
 import { extname, join, normalize, resolve } from "node:path";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { HUB_HOST, HUB_PORT, GO2RTC_API, loadEnv } from "./config.ts";
+import { applyNvrTimezone, go2rtcApi, hubHost, hubPort, loadEnv } from "./config.ts";
 import { startGo2rtc, stopGo2rtc } from "./go2rtc.ts";
-import { loadSources } from "./sources.ts";
+import { ensureSources, loadSources } from "./sources.ts";
 import { handleRecordings, handlePlayback } from "./playback.ts";
 import { handlePairing } from "./pairing.ts";
 import { handleAppDist } from "./appdist.ts";
@@ -17,7 +17,6 @@ import { ensurePki } from "./pki.ts";
 import { createTlsServer, isPairedRequest } from "./tls-server.ts";
 
 const PUBLIC = resolve(dirname(fileURLToPath(import.meta.url)), "../public");
-const [GO2RTC_HOST, GO2RTC_PORT] = GO2RTC_API.split(":");
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -46,10 +45,18 @@ function sourcesView() {
   }));
 }
 
+/** go2rtc's API as [host, port]; the host may be a bracketed IPv6 literal. */
+function go2rtcTarget(): [string, number] {
+  const api = go2rtcApi();
+  const i = api.lastIndexOf(":");
+  return [api.slice(0, i).replace(/^\[|\]$/g, ""), Number(api.slice(i + 1))];
+}
+
 function proxyToGo2rtc(req: http.IncomingMessage, res: http.ServerResponse) {
+  const [host, port] = go2rtcTarget();
   const path = req.url!.replace(/^\/go2rtc/, "") || "/";
   const upstream = http.request(
-    { host: GO2RTC_HOST, port: Number(GO2RTC_PORT), path, method: req.method, headers: req.headers },
+    { host, port, path, method: req.method, headers: req.headers },
     (up) => {
       res.writeHead(up.statusCode ?? 502, up.headers);
       up.pipe(res);
@@ -144,7 +151,8 @@ function handleUpgrade(req: http.IncomingMessage, socket: net.Socket, head: Buff
     return;
   }
   const path = req.url.replace(/^\/go2rtc/, "") || "/";
-  const up = net.connect(Number(GO2RTC_PORT), GO2RTC_HOST, () => {
+  const [host, port] = go2rtcTarget();
+  const up = net.connect(port, host, () => {
     const headers = Object.entries(req.headers)
       .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : v}`)
       .join("\r\n");
@@ -166,8 +174,9 @@ function handleUpgrade(req: http.IncomingMessage, socket: net.Socket, head: Buff
  * listener with a paired client certificate.
  */
 function fromTunnel(sock: net.Socket): boolean {
-  // Read per call: .env.local is loaded after this module is imported.
-  const prefix = process.env.HUB_TUNNEL_PREFIX ?? "10.66.0.";
+  // Read per call: .env.local is loaded after this module is imported. Unset
+  // means no tunnel, so nothing is refused; the tunnel setup sets it.
+  const prefix = process.env.HUB_TUNNEL_PREFIX ?? "";
   const ip = (sock.remoteAddress ?? "").replace(/^::ffff:/, "");
   return prefix !== "" && ip.startsWith(prefix);
 }
@@ -196,19 +205,21 @@ function startTlsServer(): https.Server | null {
     return null;
   }
   const tlsServer = createTlsServer((req, res) => handle(req, res, true), handleUpgrade);
-  tlsServer.listen(port, HUB_HOST, () => {
-    console.log(`[hub] HTTPS (paired devices only) on https://${HUB_HOST}:${port}`);
+  tlsServer.listen(port, hubHost(), () => {
+    console.log(`[hub] HTTPS (paired devices only) on https://${hubHost()}:${port}`);
   });
   return tlsServer;
 }
 
 loadEnv();
+applyNvrTimezone();
 if (!process.env.NVR_USER || !process.env.NVR_PASS)
   console.warn("[hub] NVR_USER/NVR_PASS not set in .env.local — streams will fail to authenticate");
 
+await ensureSources();
 void startGo2rtc();
-server.listen(HUB_PORT, HUB_HOST, () => {
-  console.log(`[hub] listening on http://${HUB_HOST}:${HUB_PORT}`);
+server.listen(hubPort(), hubHost(), () => {
+  console.log(`[hub] listening on http://${hubHost()}:${hubPort()}`);
 });
 const tlsServer = startTlsServer();
 

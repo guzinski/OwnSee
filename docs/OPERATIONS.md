@@ -115,7 +115,7 @@ paired phones need no changes.
 Same as above, but instead of step 3:
 
 - Create `.env.local` with `NVR_USER`, `NVR_PASS`, `HUB_PUBLIC_URL`,
-  `HUB_LAN_URL` (see README, Configuration). `chmod 600 .env.local`.
+  `HUB_LAN_URL`, and `HUB_TUNNEL_PREFIX` if you use the tunnel (see README, Configuration). `chmod 600 .env.local`.
 - The CA in `data/pki/` and `data/sources.json` are created on first start.
 - WireGuard keys:
   ```bash

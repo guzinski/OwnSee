@@ -14,7 +14,7 @@ set -euo pipefail
 
 WG_IF=wg0
 WG_PORT=${WG_PORT:-51820}
-WG_NET=10.66.0
+WG_NET=${WG_NET:-10.66.0}   # tunnel subnet, first three octets (HUB_TUNNEL_PREFIX on the hub = "$WG_NET.")
 CONF=/etc/wireguard/$WG_IF.conf
 
 [[ $EUID -eq 0 ]] || { echo "run with sudo" >&2; exit 1; }

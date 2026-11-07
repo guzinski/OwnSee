@@ -2,23 +2,31 @@ import { spawn } from "node:child_process";
 import type http from "node:http";
 import { DvripClient, codecString, detectCodec, type Frame, type Recording } from "./dvrip.ts";
 import { Retimer, TsWriter } from "./mpegts.ts";
-import { loadSources } from "./sources.ts";
+import { expandEnv, loadSources } from "./sources.ts";
 
-function creds(): { user: string; pass: string } {
-  return { user: process.env.NVR_USER ?? "", pass: process.env.NVR_PASS ?? "" };
-}
+interface Target { host: string; port: number; channel: number; name: string; user: string; pass: string }
 
-interface Target { host: string; port: number; channel: number; name: string }
-
-/** Resolve a camera id (e.g. "cam0") to its NVR address and channel, from
- *  data/sources.json, the same place live view gets it. The DVRIP port is
- *  taken from the camera's stream URL. */
+/** Resolve a camera id (e.g. "cam0") to its NVR address, channel and login,
+ *  from data/sources.json, the same place live view gets it. Port and login
+ *  come from the camera's stream URL, so each source can have its own
+ *  (`${NVR2_PASS}`, say); a URL without a login falls back to NVR_USER/NVR_PASS. */
 function targetOf(cameraId: string): Target | null {
   for (const s of loadSources())
     for (const c of s.cameras) {
       if (c.id !== cameraId) continue;
-      const m = c.streams[0]?.src.match(/@[^:/?]+:(\d+)/);
-      return { host: s.host, port: m ? Number(m[1]) : 34567, channel: c.channel, name: c.name };
+      // Expanded the way go2rtc gets it: placeholders filled in URL-encoded, so
+      // a password containing ":" or "@" can't break the parse.
+      const src = expandEnv(c.streams[0]?.src ?? "");
+      const port = src.match(/@[^:/?]+:(\d+)/);
+      const login = src.match(/^[a-z0-9+.-]+:\/\/([^:@/]*):([^@/]*)@/i);
+      return {
+        host: s.host,
+        port: port ? Number(port[1]) : 34567,
+        channel: c.channel,
+        name: c.name,
+        user: login ? decodeURIComponent(login[1]) : process.env.NVR_USER ?? "",
+        pass: login ? decodeURIComponent(login[2]) : process.env.NVR_PASS ?? "",
+      };
     }
   return null;
 }
@@ -45,8 +53,7 @@ export async function handleRecordings(
     return;
   }
   const end = new Date(day.getTime() + 24 * 3600 * 1000);
-  const { user, pass } = creds();
-  const client = new DvripClient(target.host, target.port, user, pass);
+  const client = new DvripClient(target.host, target.port, target.user, target.pass);
   try {
     await client.connect();
     // The NVR ignores the Type filter and returns every recording for the
@@ -90,8 +97,7 @@ export async function handlePlayback(
     return;
   }
 
-  const { user, pass } = creds();
-  const client = new DvripClient(target.host, target.port, user, pass);
+  const client = new DvripClient(target.host, target.port, target.user, target.pass);
   const rec: Recording = { fileName, begin, end, disk: 0 };
 
   let ffmpeg: ReturnType<typeof spawn> | null = null;

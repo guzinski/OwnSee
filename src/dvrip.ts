@@ -65,6 +65,8 @@ export class DvripClient {
   private port: number;
   private user: string;
   private pass: string;
+  /** Channels the NVR reports at login (its capacity, not cameras attached). */
+  channelCount: number | null = null;
 
   constructor(host: string, port: number, user: string, pass: string) {
     this.host = host;
@@ -133,6 +135,7 @@ export class DvripClient {
     const resp = JSON.parse((await this.recvJson()).body);
     if (resp.Ret !== 100) throw new Error(`DVRIP login failed (Ret=${resp.Ret})`);
     this.session = parseInt(resp.SessionID, 16);
+    if (Number.isInteger(resp.ChannelNum) && resp.ChannelNum > 0) this.channelCount = resp.ChannelNum;
   }
 
   /** List recordings for a channel between two Date instances. */

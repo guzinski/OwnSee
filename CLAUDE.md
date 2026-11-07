@@ -69,15 +69,16 @@ Keep real values in gitignored `.env.local` or `data/`, and use placeholders in 
 
 - **Node type stripping:** only erasable TypeScript works (no `enum`, no parameter properties, no `namespace`). Imports must use the `.ts` extension, and type-only imports need `import type` (`verbatimModuleSyntax`).
 - **Service worker is network-first** for everything except `/api/` and `/go2rtc/` (it falls back to the cached shell only when offline). A reload picks up edits to `public/`, though the first reload after a service worker change may still show the old page. Bump `CACHE` in `public/sw.js` when the shell list changes, and add new shell files to `SHELL`.
-- **`HUB_PORT`/`HUB_HOST` are read when `config.ts` is imported, before `loadEnv()` runs**, so setting them in `.env.local` has no effect. Pass them in the real environment. Newer settings (`HUB_PUBLIC_URL`, `HUB_LAN_URL`, `HUB_TLS*`, `HUB_TUNNEL_PREFIX`) are read at use time, so `.env.local` works for them; keep it that way.
+- **Settings are read at use time, never at import:** `.env.local` is loaded by `loadEnv()` after modules are imported, so a module-level `process.env` read would silently ignore it. Use a function (`hubPort()`, `go2rtcApi()`…) or read inside the handler.
+- **Every new setting must default to today's behaviour.** Existing installs must not change when they update; a default that has to change gets set explicitly in the owner's `.env.local`.
 - **Pairing security model:** the phone's key is generated in the Android Keystore and only a CSR is sent; the pairing QR carries the CA fingerprint the app verifies. Never add an endpoint that hands out private keys, and keep `/api/pair/*` off the HTTPS listener. The app accepts the server only if its certificate names `hub.ownsee` (`SERVER_NAME` in `pki.ts` and `Tls.kt` must match).
 - **Revocation must cut live streams:** `revokeDevice()` notifies `onRevoke` listeners, which destroy that device's open TLS sockets. A keep-alive connection otherwise outlives the handshake check.
-- **Seeding only happens when `data/sources.json` is missing or corrupt.** Changing `seedSources()` or `NVR_HOST` does nothing to an existing file; edit or delete the file (a corrupt file is silently overwritten by the seed).
+- **Seeding only happens when `data/sources.json` is missing or corrupt** (`ensureSources()` at startup: `NVR_CHANNELS`, else the NVR's login-reported channel count, else 5). Changing `seedSources()`, `NVR_HOST` or `NVR_CHANNELS` does nothing to an existing file; edit or delete the file (a corrupt file is silently overwritten by the seed).
 - **Runtime source changes don't reach go2rtc yet:** `reloadGo2rtc()` and `saveSources()` exist for this, but nothing outside `sources.ts` calls them.
 - **Hardware:** a Xiongmai NVR on DVRIP. Audio is G.711, which browsers can't play, so the app is video-first. DVRIP is unencrypted; never suggest exposing port 34567.
 
 ## Testing from WSL2 and Claude Code
 
-- Development is on WSL2 on Windows 10. TCP to LAN devices works from WSL, but **UDP multicast does not**, so WS-Discovery gets no replies. Any discovery feature needs a subnet-scan mode too.
+- When developing on WSL2 without mirrored networking, TCP to LAN devices works from WSL, but **UDP multicast does not**, so WS-Discovery gets no replies. Any discovery feature needs a subnet-scan mode too.
 - Phones reach the hub through a Windows port forward: run `scripts/wsl-portproxy.ps1` in an elevated PowerShell, and re-run it after a reboot.
 - The Claude Code Bash sandbox kills long-lived processes (exit 144, no output), including the hub and go2rtc. Verify in pieces with `npx tsc`, `node --check` and short foreground commands, and ask the user to run `npm start` in their own terminal for end-to-end checks.

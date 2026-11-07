@@ -92,16 +92,25 @@ an already-running go2rtc on `127.0.0.1:1984`, instead of spawning its own.
 | `HUB_HOST` | `0.0.0.0` | Bind address (use `127.0.0.1` to keep it local-only) |
 | `NVR_HOST` | `192.168.1.100` | NVR IP, used when seeding `data/sources.json` on first run |
 | `NVR_DVRIP_PORT` | `34567` | NVR DVRIP port |
+| `NVR_CHANNELS` | from the NVR | Cameras to create when seeding. Unset, the hub asks the NVR for its channel count at login (that is its capacity, so unused channels show up as empty tiles to delete), and falls back to 5 if the NVR can't be reached |
+| `NVR_TZ` | hub's zone | The NVR's time zone, e.g. `America/Sao_Paulo`. Recordings are searched by the NVR's wall clock, so set this when the hub runs in another zone (a container or server on UTC) |
 | `HUB_EXTERNAL_GO2RTC` | unset | If set, don't spawn go2rtc; proxy to an external one |
+| `GO2RTC_BIN` | `bin/go2rtc` | go2rtc binary: a path (relative to the repo) or a bare name looked up on `PATH` |
+| `GO2RTC_API` | `127.0.0.1:1984` | go2rtc's API address. Must be loopback unless `HUB_EXTERNAL_GO2RTC` is set |
 | `HUB_TLS_PORT` | `8443` | HTTPS listener for paired phones (remote access) |
 | `HUB_TLS` | on | Set to `0` to disable the HTTPS listener |
 | `HUB_PUBLIC_URL` | unset | Remote address phones use, e.g. `https://<vps-ip>:8443`; goes into the pairing QR |
 | `HUB_LAN_URL` | page origin | Home address phones use, e.g. `http://<hub-lan-ip>:3000`. Needed when you open the web UI via `localhost` |
-| `HUB_TUNNEL_PREFIX` | `10.66.0.` | Clients from this prefix (the WireGuard tunnel) are refused on the plain-HTTP port |
+| `HUB_TUNNEL_PREFIX` | unset | Clients from this address prefix (the WireGuard tunnel, e.g. `10.66.0.`) are refused on the plain-HTTP port. Set it when you set up remote access |
 
-Cameras are stored in `data/sources.json` (auto-seeded on first run). Credentials are
-**never** stored there — only `${NVR_USER}` / `${NVR_PASS}` placeholders, expanded at
-runtime into the generated `data/go2rtc.json`.
+All of these can go in `.env.local` or the real environment (the real environment wins).
+
+Cameras are stored in `data/sources.json` (auto-seeded on first run; edit it to rename
+or remove cameras, then restart). Credentials are **never** stored there — only
+`${NVR_USER}` / `${NVR_PASS}` placeholders, expanded at runtime into the generated
+`data/go2rtc.json`. Any `${VAR}` works, so a second NVR with its own login can use
+`${NVR2_USER}` / `${NVR2_PASS}`; live view and recordings both use the login in each
+camera's stream URL.
 
 ## Tested hardware
 
@@ -151,7 +160,8 @@ Phone ──HTTPS + device cert──► VPS :8443 ══ WireGuard (opened from
 Setup:
 
 1. **VPS tunnel:** copy `scripts/wg-vps-setup.sh` to the VPS and run
-   `sudo bash wg-vps-setup.sh home:10.66.0.2:<home_pubkey>`. It installs WireGuard and
+   `sudo bash wg-vps-setup.sh home:10.66.0.2:<home_pubkey>` (set `WG_NET=10.x.y` for
+   another tunnel subnet, and use it everywhere `10.66.0` appears below). It installs WireGuard and
    opens UDP 51820 in ufw (open it in any cloud firewall too).
 2. **Hub tunnel:** install `wireguard-tools`, put the home config in
    `/etc/wireguard/wg0.conf` (`Address = 10.66.0.2/32`, peer = VPS,
@@ -159,8 +169,8 @@ Setup:
    `systemctl enable --now wg-quick@wg0`. Keep keys in `data/wg/` (gitignored).
 3. **VPS forward:** copy `scripts/vps-https-forward.sh` and run it with sudo. It forwards
    TCP 8443 to `10.66.0.2:8443` and opens 8443 in ufw.
-4. **Hub:** set `HUB_PUBLIC_URL=https://<vps-ip>:8443` (and `HUB_LAN_URL` if needed) in
-   `.env.local`, then restart. The CA is created on first start (needs `openssl`;
+4. **Hub:** set `HUB_PUBLIC_URL=https://<vps-ip>:8443`, `HUB_TUNNEL_PREFIX=10.66.0.` (and
+   `HUB_LAN_URL` if needed) in `.env.local`, then restart. The CA is created on first start (needs `openssl`;
    `qrencode` draws the pairing QR).
 5. **Phone:** install the app, then pair from the web UI's Phones dialog.
 
@@ -169,7 +179,7 @@ Pick a VPS close to you: every request crosses it twice.
 **Without the app (browser only):** you can put the phone itself in the tunnel with the
 WireGuard app (add it as a peer with `wg-vps-setup.sh`; use `AllowedIPs = 10.66.0.0/24`
 and no `DNS` line) and open `http://10.66.0.2:3000`. That skips client certificates
-and relies on the hub password alone, so the hub refuses tunnel clients by default. Set `HUB_TUNNEL_PREFIX=` (empty) in `.env.local` to allow it.
+and relies on the hub password alone, so the hub refuses tunnel clients by default. Leave `HUB_TUNNEL_PREFIX` unset (or empty) in `.env.local` to allow it.
 
 ## Android app
 
