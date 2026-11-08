@@ -44,7 +44,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -61,7 +60,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.core.view.WindowCompat
@@ -292,20 +290,9 @@ private fun VideoControls(
                         onPause,
                     )
                 }
-                // Live shows the camera name; on a recording the chosen time is
-                // already in the panel below, so nothing covers the video.
-                if (seg == null) {
-                    Text(
-                        camera.name,
-                        Modifier.weight(1f),
-                        style = MaterialTheme.typography.headlineSmall.copy(shadow = Shadow(Color.Black, blurRadius = 12f)),
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                } else {
-                    Spacer(Modifier.weight(1f))
-                }
+                // No title over the video (the user asked for it gone); the
+                // panel below shows a recording's time.
+                Spacer(Modifier.weight(1f))
                 if (seg == null && camera.ptz) {
                     RoundIconButton(Icons.Move, stringResource(R.string.move_camera), onPtz, selected = ptzOn)
                 }

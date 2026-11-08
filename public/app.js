@@ -104,8 +104,7 @@ function showLive() {
   const player = makePlayer(streamFor(currentCam, "main"));
   mount.append(player);
   if (player.video) player.video.controls = false; // the stage has its own
-  stageTitle.textContent = currentCam.name;
-  stageTitle.hidden = false;
+  stageTitle.hidden = false; // empty spacer: no camera name over the video
   seekBox.hidden = true;
   livePill.hidden = false;
   backLive.hidden = true;
