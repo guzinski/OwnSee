@@ -101,6 +101,7 @@ function showLive() {
   stopPlayback();
   playingIndex = -1;
   mount.replaceChildren();
+  resetZoom();
   const player = makePlayer(streamFor(currentCam, "main"));
   mount.append(player);
   if (player.video) player.video.controls = false; // the stage has its own
@@ -191,6 +192,105 @@ for (const btn of ptzPad.querySelectorAll(".ptz-btn")) {
 }
 document.addEventListener("visibilitychange", () => document.hidden && ptzStop());
 window.addEventListener("blur", ptzStop);
+
+// Zoom into the stage video: pinch (touch or trackpad), double tap/click to
+// jump in or back out, drag to look around while zoomed. Only the picture
+// scales; the controls stay put. Each new stream starts unzoomed.
+const ZOOM_MAX = 6;
+const ZOOM_STEP = 2.5; // double tap
+let zoom = { s: 1, x: 0, y: 0 }; // scale, then offset in px from the centre
+const touches = new Map(); // pointerId -> {x, y} for pointers down on the mount
+let gesture = null; // { dist, mid } of the last two-finger frame
+let lastTap = { t: 0, x: 0, y: 0 };
+let tapStart = null;
+
+function applyZoom() {
+  const { width: w, height: h } = mount.getBoundingClientRect();
+  zoom.s = Math.min(Math.max(zoom.s, 1), ZOOM_MAX);
+  // Keep the picture covering the stage: no panning past its edges.
+  const mx = ((zoom.s - 1) * w) / 2;
+  const my = ((zoom.s - 1) * h) / 2;
+  zoom.x = Math.min(Math.max(zoom.x, -mx), mx);
+  zoom.y = Math.min(Math.max(zoom.y, -my), my);
+  const zoomed = zoom.s > 1.001;
+  mount.style.transform = zoomed ? `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.s})` : "";
+  mount.classList.toggle("zoomed", zoomed);
+}
+
+function resetZoom() {
+  zoom = { s: 1, x: 0, y: 0 };
+  applyZoom();
+}
+
+/** Scale by `f` keeping the point (cx, cy), in client px, where it is. */
+function zoomAt(f, cx, cy) {
+  const r = stage.getBoundingClientRect();
+  const px = cx - (r.left + r.width / 2);
+  const py = cy - (r.top + r.height / 2);
+  const s = Math.min(Math.max(zoom.s * f, 1), ZOOM_MAX);
+  const k = s / zoom.s;
+  zoom = { s, x: px - (px - zoom.x) * k, y: py - (py - zoom.y) * k };
+  applyZoom();
+}
+
+function twoFingers() {
+  const [a, b] = [...touches.values()];
+  return { dist: Math.hypot(a.x - b.x, a.y - b.y), mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } };
+}
+
+mount.addEventListener("pointerdown", (e) => {
+  if (e.pointerType === "mouse" && e.button !== 0) return;
+  touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  mount.setPointerCapture(e.pointerId);
+  if (touches.size === 2) gesture = twoFingers();
+  tapStart = touches.size === 1 ? { x: e.clientX, y: e.clientY, t: e.timeStamp } : null;
+});
+mount.addEventListener("pointermove", (e) => {
+  const prev = touches.get(e.pointerId);
+  if (!prev) return;
+  const now = { x: e.clientX, y: e.clientY };
+  touches.set(e.pointerId, now);
+  if (touches.size >= 2 && gesture) {
+    const g = twoFingers();
+    zoom.x += g.mid.x - gesture.mid.x;
+    zoom.y += g.mid.y - gesture.mid.y;
+    if (gesture.dist > 0) zoomAt(g.dist / gesture.dist, g.mid.x, g.mid.y);
+    else applyZoom();
+    gesture = g;
+  } else if (touches.size === 1 && zoom.s > 1) {
+    zoom.x += now.x - prev.x;
+    zoom.y += now.y - prev.y;
+    applyZoom();
+  }
+});
+function pointerEnd(e) {
+  if (!touches.delete(e.pointerId)) return;
+  gesture = touches.size === 2 ? twoFingers() : null;
+  if (e.type !== "pointerup" || !tapStart || touches.size) return;
+  const moved = Math.hypot(e.clientX - tapStart.x, e.clientY - tapStart.y) > 10;
+  const quick = e.timeStamp - tapStart.t < 300;
+  tapStart = null;
+  if (moved || !quick) return;
+  // Double tap: zoom in on that spot, or back out if already zoomed.
+  if (e.timeStamp - lastTap.t < 350 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 40) {
+    if (zoom.s > 1) resetZoom();
+    else zoomAt(ZOOM_STEP, e.clientX, e.clientY);
+    lastTap = { t: 0, x: 0, y: 0 };
+  } else lastTap = { t: e.timeStamp, x: e.clientX, y: e.clientY };
+}
+for (const ev of ["pointerup", "pointercancel"]) mount.addEventListener(ev, pointerEnd);
+mount.addEventListener("dblclick", (e) => e.preventDefault());
+// Trackpad pinch arrives as ctrl+wheel; a mouse wheel zooms too once zoomed in.
+stage.addEventListener(
+  "wheel",
+  (e) => {
+    if (!e.ctrlKey && zoom.s <= 1) return;
+    e.preventDefault();
+    zoomAt(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.002)), e.clientX, e.clientY);
+  },
+  { passive: false },
+);
+window.addEventListener("resize", applyZoom);
 
 function renderDays() {
   const today = new Date();
@@ -328,10 +428,22 @@ function setPauseIcon(paused) {
   pauseBtn.setAttribute("aria-label", t(paused ? "play" : "pause"));
 }
 
-function playIndex(i) {
+/** Length of a recording in seconds, from its begin/end wall-clock times. */
+function recSeconds(rec) {
+  const s = (x) => new Date(x.replace(" ", "T")).getTime();
+  return Math.max(1, (s(rec.end) - s(rec.begin)) / 1000) || 300;
+}
+
+// Where the playing stream starts within its file, in seconds. A seek past
+// what has arrived asks the hub to start the file there (offset), so the
+// video's own clock is 0 at this point; the seek bar adds it back.
+let segOffset = 0;
+
+function playIndex(i, offset = 0) {
   const rec = recordings[i];
   if (!rec) return;
   playingIndex = i;
+  segOffset = offset;
   livePill.hidden = true;
   backLive.hidden = false;
   pauseBtn.hidden = false;
@@ -347,6 +459,7 @@ function playIndex(i) {
   renderBlocks();
 
   mount.replaceChildren();
+  resetZoom();
   const video = document.createElement("video");
   video.autoplay = true;
   video.muted = true; // recordings have no audio yet; muted lets autoplay start
@@ -355,7 +468,7 @@ function playIndex(i) {
   msg.className = "mount-msg";
   msg.textContent = t("loadingRecording");
   mount.append(video, msg);
-  attachSeek(video);
+  attachSeek(video, recSeconds(rec));
   video.addEventListener("playing", () => {
     msg.remove();
     setPauseIcon(false);
@@ -372,27 +485,29 @@ function playIndex(i) {
     if (playingIndex === i && recordings[i + 1]) playIndex(i + 1);
   });
   const q = new URLSearchParams({ camera: currentCam.id, file: rec.fileName, begin: rec.begin, end: rec.end });
+  if (offset > 0) q.set("offset", String(offset));
   streamIntoVideo(video, `/api/playback?${q}`, msg);
 }
 
-// Seek bar for recordings. The NVR streams the 5-minute file from its start,
-// so you can jump anywhere that has already arrived (the lighter part of the
-// track); a jump past that goes as far as has arrived.
+// Seek bar for recordings, in seconds of the whole file. The NVR streams the
+// file forward, so a jump within what has arrived (the lighter part of the
+// track) moves within the buffer; a jump anywhere else restarts the stream
+// from that point (see segOffset).
 const clock = (s) => `${Math.floor(s / 60)}:${pad2(Math.floor(s % 60))}`;
 let seeking = false;
 
-function attachSeek(video) {
-  seek.value = "0";
-  const total = () => (Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 300);
+function attachSeek(video, max) {
+  seek.max = String(max);
+  seek.value = String(segOffset);
   const paint = () => {
-    const max = total();
-    seek.max = String(max);
-    if (!seeking) seek.value = String(video.currentTime);
+    if (!video.isConnected) return; // replaced by a seek; its last events are stale
+    const now = segOffset + video.currentTime;
+    if (!seeking) seek.value = String(now);
     const b = video.buffered;
-    const loaded = b.length ? b.end(b.length - 1) : 0;
-    seek.style.setProperty("--played", `${(video.currentTime / max) * 100}%`);
-    seek.style.setProperty("--loaded", `${(loaded / max) * 100}%`);
-    seekTime.textContent = `${clock(seeking ? Number(seek.value) : video.currentTime)} / ${clock(max)}`;
+    const loaded = b.length ? segOffset + b.end(b.length - 1) : segOffset;
+    seek.style.setProperty("--played", `${(now / max) * 100}%`);
+    seek.style.setProperty("--loaded", `${(Math.max(loaded, now) / max) * 100}%`);
+    seekTime.textContent = `${clock(seeking ? Number(seek.value) : now)} / ${clock(max)}`;
   };
   for (const ev of ["timeupdate", "progress", "durationchange", "loadedmetadata"]) video.addEventListener(ev, paint);
   paint();
@@ -405,12 +520,19 @@ seek.addEventListener("input", () => {
 seek.addEventListener("change", () => {
   seeking = false;
   const video = mount.querySelector("video");
-  if (!video) return;
+  if (!video || playingIndex < 0) return;
+  const want = Number(seek.value) - segOffset; // in the stream's own clock
   const b = video.buffered;
-  if (!b.length) return;
-  // Stay inside what has been received (older video is dropped after 2 min).
-  const target = Math.min(Math.max(Number(seek.value), b.start(0)), b.end(b.length - 1) - 0.5);
-  video.currentTime = Math.max(0, target);
+  // Already here (ahead, or up to 2 min back): just move.
+  if (b.length && want >= b.start(0) && want <= b.end(b.length - 1) - 0.5) {
+    video.currentTime = want;
+    return;
+  }
+  // Not here: load the file from that point.
+  const wasPaused = video.paused;
+  const last = Math.max(0, Math.floor(Number(seek.max)) - 2); // the hub needs some file left
+  playIndex(playingIndex, Math.min(Math.max(0, Math.floor(Number(seek.value))), last));
+  if (wasPaused) mount.querySelector("video")?.addEventListener("playing", (e) => e.target.pause(), { once: true });
 });
 
 pauseBtn.addEventListener("click", () => {

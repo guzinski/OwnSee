@@ -53,7 +53,10 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import java.time.LocalDate
@@ -248,6 +251,7 @@ fun RecordingPlayer(
     segments: List<Segment>,
     start: Int,
     paused: Boolean,
+    offsetSec: Long = 0, // the first segment starts this far in (a seek past the buffer)
     onSegment: (Int) -> Unit,
     onPlayer: (ExoPlayer?) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -255,17 +259,31 @@ fun RecordingPlayer(
     val ctx = LocalContext.current
     val report by rememberUpdatedState(onSegment)
     val reportPlayer by rememberUpdatedState(onPlayer)
-    var status by remember(segments, start) { mutableStateOf<Int?>(R.string.loading_recording) }
+    var status by remember(segments, start, offsetSec) { mutableStateOf<Int?>(R.string.loading_recording) }
 
-    val player = remember(segments, start) {
-        ExoPlayer.Builder(ctx).build().apply {
+    val player = remember(segments, start, offsetSec) {
+        ExoPlayer.Builder(ctx)
+            // Keep 2 minutes already watched (like the web), so seeking back
+            // stays in memory instead of downloading the file again.
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(50_000, 120_000, 1_500, 3_000)
+                    .setBackBuffer(120_000, true)
+                    .build(),
+            )
+            .build().apply {
             volume = 0f // open silent by default (recordings' G.711 audio off)
-            setMediaItems(
+            val data = DefaultDataSource.Factory(ctx)
+            setMediaSources(
                 segments.drop(start).mapIndexed { i, seg ->
-                    MediaItem.Builder()
-                        .setUri(hub.playbackUrl(camera.id, seg))
+                    val skip = if (i == 0) offsetSec else 0L
+                    val item = MediaItem.Builder()
+                        .setUri(hub.playbackUrl(camera.id, seg, skip))
                         .setMediaId((start + i).toString())
                         .build()
+                    val lengthUs = (seg.durationSec - skip).coerceAtLeast(1L) * 1_000_000L
+                    ProgressiveMediaSource.Factory(data, SeekableFmp4Factory(lengthUs))
+                        .createMediaSource(item)
                 },
             )
             prepare()
@@ -299,7 +317,7 @@ fun RecordingPlayer(
     Box(modifier) {
         AndroidView(
             factory = { c ->
-                PlayerView(c).apply {
+                texturePlayerView(c).apply { // TextureView: the viewer zooms it
                     useController = false
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                     setShutterBackgroundColor(AndroidColor.BLACK)

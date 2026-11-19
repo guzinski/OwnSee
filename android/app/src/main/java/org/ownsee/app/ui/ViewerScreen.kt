@@ -5,9 +5,12 @@ import android.content.res.Configuration
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +28,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -78,8 +82,11 @@ import org.ownsee.app.R
 import org.ownsee.app.Segment
 import org.ownsee.app.Snapshots
 
-/** A recording in progress: the day's segments and where playback started. */
-private data class Playback(val segments: List<Segment>, val start: Int)
+/**
+ * A recording in progress: the day's segments, where playback started, and
+ * how far into that first segment (seconds; set by a seek past the buffer).
+ */
+private data class Playback(val segments: List<Segment>, val start: Int, val offsetSec: Long = 0)
 
 /**
  * One camera. It opens live in HD; picking a day and hour below plays that
@@ -159,20 +166,17 @@ fun ViewerScreen(hub: HubClient, camera: CameraInfo, onBack: () -> Unit) {
                 if (landscape) Modifier.fillMaxSize()
                 else Modifier.fillMaxWidth().statusBarsPadding().aspectRatio(16f / 9f)
             val p = playback
-            if (p == null) {
-                camera.stream("main")?.let {
-                    LiveVideo(hub.liveUrl(it.id), videoModifier, keepScreenOn = true)
+            // Pinch to zoom, like a photo. Starts unzoomed for each new stream
+            // and when the phone turns. In landscape a tap shows the controls.
+            val zoom = remember(p, landscape) { ZoomState() }
+            ZoomBox(zoom, videoModifier, onTap = { if (landscape) chrome = !chrome }) {
+                if (p == null) {
+                    camera.stream("main")?.let {
+                        LiveVideo(hub.liveUrl(it.id), Modifier.fillMaxSize(), keepScreenOn = true, zoomable = true)
+                    }
+                } else {
+                    RecordingPlayer(hub, camera, p.segments, p.start, paused, p.offsetSec, onSegment = { current = it }, onPlayer = { recPlayer = it }, modifier = Modifier.fillMaxSize())
                 }
-            } else {
-                RecordingPlayer(hub, camera, p.segments, p.start, paused, onSegment = { current = it }, onPlayer = { recPlayer = it }, modifier = videoModifier)
-            }
-
-            if (landscape) {
-                Box(
-                    Modifier
-                        .matchParentSize()
-                        .clickable(remember { MutableInteractionSource() }, indication = null) { chrome = !chrome },
-                )
             }
             val showPad = ptzOn && camera.ptz && playback == null
             if (!landscape || chrome) {
@@ -183,6 +187,16 @@ fun ViewerScreen(hub: HubClient, camera: CameraInfo, onBack: () -> Unit) {
                     today = today,
                     paused = paused,
                     player = if (seg != null) recPlayer else null,
+                    // The player's clock starts at the offset only in the segment it began in.
+                    offsetMs = if (p != null && current == p.start) p.offsetSec * 1000L else 0L,
+                    onSeekFar = { ms ->
+                        val i = current
+                        if (p != null && i != null) {
+                            val last = (p.segments[i].durationSec - 2).coerceAtLeast(0L) // the hub needs some file left
+                            playback = Playback(p.segments, i, (ms / 1000).coerceIn(0L, last))
+                            paused = false
+                        }
+                    },
                     onBack = goBack,
                     onPause = { paused = !paused },
                     onLive = goLive,
@@ -243,6 +257,8 @@ private fun VideoControls(
     today: LocalDate,
     paused: Boolean,
     player: ExoPlayer?,
+    offsetMs: Long,
+    onSeekFar: (Long) -> Unit,
     onBack: () -> Unit,
     onPause: () -> Unit,
     onLive: () -> Unit,
@@ -299,7 +315,7 @@ private fun VideoControls(
                 if (seg == null) SaveFrameButton(hub, camera) else DownloadButton(hub, camera, seg)
                 RoundIconButton(Icons.FullScreen, stringResource(R.string.full_screen), onFullScreen)
             }
-            if (player != null && seg != null) RecordingSeekBar(player, seg.durationSec * 1000L)
+            if (player != null && seg != null) RecordingSeekBar(player, seg.durationSec * 1000L, offsetMs, onSeekFar)
         }
     }
 }
@@ -311,35 +327,57 @@ private fun VideoControls(
  * the stream is generated forward and the far end isn't there to jump to yet.
  */
 @Composable
-private fun RecordingSeekBar(player: ExoPlayer, durationMs: Long) {
-    var position by remember { mutableStateOf(0L) }
-    var buffered by remember { mutableStateOf(0L) }
+@OptIn(ExperimentalMaterial3Api::class) // custom slider track
+private fun RecordingSeekBar(player: ExoPlayer, durationMs: Long, offsetMs: Long, onSeekFar: (Long) -> Unit) {
+    // Positions here are in the whole file's time: the player's own clock
+    // starts at [offsetMs] when playback began partway in.
+    var position by remember(player, offsetMs) { mutableStateOf(offsetMs) }
+    var buffered by remember(player, offsetMs) { mutableStateOf(offsetMs) }
     var scrub by remember { mutableStateOf<Float?>(null) }
-    LaunchedEffect(player) {
+    LaunchedEffect(player, offsetMs) {
         while (true) {
             if (scrub == null) {
-                position = player.currentPosition.coerceAtLeast(0L)
-                buffered = player.bufferedPosition.coerceAtLeast(0L)
+                position = offsetMs + player.currentPosition.coerceAtLeast(0L)
+                buffered = offsetMs + player.bufferedPosition.coerceAtLeast(0L)
             }
             delay(300)
         }
     }
     val denom = durationMs.coerceAtLeast(1L)
+    val value = (scrub ?: position.toFloat() / denom).coerceIn(0f, 1f)
+    val loaded = (maxOf(buffered, position).toFloat() / denom).coerceIn(0f, 1f)
+    val interaction = remember { MutableInteractionSource() }
+    val colors = SliderDefaults.colors(thumbColor = Color.White)
     Slider(
-        value = (scrub ?: position.toFloat() / denom).coerceIn(0f, 1f),
+        value = value,
         onValueChange = { scrub = it },
         onValueChangeFinished = {
             scrub?.let {
-                val target = (it * denom).toLong().coerceIn(0L, buffered)
-                player.seekTo(target)
+                val target = (it * denom).toLong()
+                val now = position
+                position = target
+                // Already here (ahead, or within the 2 minutes kept behind):
+                // move within the buffer. Anywhere else: load from that point.
+                if (target in (now - 115_000L).coerceAtLeast(offsetMs)..(buffered - 500L)) {
+                    player.seekTo(target - offsetMs)
+                } else {
+                    onSeekFar(target)
+                }
             }
             scrub = null
         },
-        colors = SliderDefaults.colors(
-            thumbColor = Color.White,
-            activeTrackColor = Color.White,
-            inactiveTrackColor = Color.White.copy(alpha = 0.3f),
-        ),
+        interactionSource = interaction,
+        colors = colors,
+        thumb = { SliderDefaults.Thumb(interaction, colors = colors, thumbSize = DpSize(16.dp, 16.dp)) },
+        // Played (white), arrived (light), not received yet (faint), as on the web.
+        track = {
+            Canvas(Modifier.fillMaxWidth().height(6.dp)) {
+                val r = CornerRadius(size.height / 2)
+                drawRoundRect(Color.White.copy(alpha = 0.2f), cornerRadius = r)
+                drawRoundRect(Color.White.copy(alpha = 0.55f), size = size.copy(width = size.width * loaded), cornerRadius = r)
+                drawRoundRect(Color.White, size = size.copy(width = size.width * value), cornerRadius = r)
+            }
+        },
         modifier = Modifier.fillMaxWidth().height(28.dp),
     )
 }

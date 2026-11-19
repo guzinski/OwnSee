@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import type http from "node:http";
-import { DvripClient, codecString, detectCodec, type Frame, type Recording } from "./dvrip.ts";
+import { DvripClient, codecString, detectCodec, fmtTime, type Frame, type Recording } from "./dvrip.ts";
 import { Retimer, TsWriter } from "./mpegts.ts";
 import { expandEnv, loadSources } from "./sources.ts";
 
@@ -97,8 +97,21 @@ export async function handlePlayback(
     return;
   }
 
+  // offset=N starts N seconds into the file (a seek past what the player has
+  // received): the NVR honours a later StartTime within the same file. The
+  // stream's own clock still starts at 0; the client adds the offset back.
+  const fileBegin = parseLocal(begin);
+  const fileEnd = parseLocal(end);
+  const offset = download ? 0 : Math.max(0, Math.floor(Number(url.searchParams.get("offset")) || 0));
+  const start = fileBegin && offset > 0 ? new Date(fileBegin.getTime() + offset * 1000) : null;
+  if (start && fileEnd && start >= fileEnd) {
+    res.writeHead(400, { "content-type": "text/plain" });
+    res.end("offset is past the end of the recording");
+    return;
+  }
+
   const client = new DvripClient(target.host, target.port, target.user, target.pass);
-  const rec: Recording = { fileName, begin, end, disk: 0 };
+  const rec: Recording = { fileName, begin: start ? fmtTime(start) : begin, end, disk: 0 };
 
   let ffmpeg: ReturnType<typeof spawn> | null = null;
   let closed = false;
@@ -118,10 +131,17 @@ export async function handlePlayback(
     // ffmpeg starts on the first keyframe, once the codec is known.
     let retimer: Retimer | null = null;
     let ts: TsWriter | null = null;
+    // One "drain" wait at a time: a single NVR packet can hold several frames,
+    // and a listener per write would pile up (MaxListenersExceededWarning).
+    let draining = false;
     const write = (b: Buffer) => {
-      if (ffmpeg?.stdin && !ffmpeg.stdin.write(b)) {
+      if (ffmpeg?.stdin && !ffmpeg.stdin.write(b) && !draining) {
+        draining = true;
         video.pause();
-        ffmpeg.stdin.once("drain", () => video.resume());
+        ffmpeg.stdin.once("drain", () => {
+          draining = false;
+          video.resume();
+        });
       }
     };
     video.on("data", (frame: Frame) => {
@@ -131,7 +151,8 @@ export async function handlePlayback(
         // spawn an ffmpeg nobody will ever stop.
         if (closed) return;
         const fmt = detectCodec(frame.data) === "hevc" ? "hevc" : "h264";
-        const b = parseLocal(begin), e = parseLocal(end);
+        // What this response covers: from the (possibly offset) start to the end.
+        const b = parseLocal(rec.begin), e = fileEnd;
         const duration = b && e ? Math.max(1, (e.getTime() - b.getTime()) / 1000) : 300;
         retimer = new Retimer(video.frameRate() ?? 20);
         ts = new TsWriter(fmt);

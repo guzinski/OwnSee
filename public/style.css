@@ -82,7 +82,10 @@ svg.line { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: ro
   background: #000;
 }
 .stage:fullscreen { max-height: none; border-radius: 0; aspect-ratio: auto; }
-.stage-mount { position: absolute; inset: 0; }
+/* pan-y: a finger on the video still scrolls the page; pinches come to app.js.
+   Once zoomed, every drag pans the picture instead. */
+.stage-mount { position: absolute; inset: 0; touch-action: pan-y; transform-origin: center; }
+.stage-mount.zoomed { touch-action: none; cursor: grab; }
 .stage-mount video-stream { display: block; width: 100%; height: 100%; }
 .stage-mount video { width: 100%; height: 100%; object-fit: contain; background: #000; }
 .mount-msg {

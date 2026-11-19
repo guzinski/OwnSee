@@ -56,6 +56,7 @@ fun LiveVideo(
     modifier: Modifier = Modifier,
     keepScreenOn: Boolean = false,
     stretch: Boolean = false,
+    zoomable: Boolean = false, // draw on a TextureView so a ZoomBox can scale it
 ) {
     val ctx = LocalContext.current
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
@@ -126,7 +127,7 @@ fun LiveVideo(
         if (player != null) {
             AndroidView(
                 factory = { c ->
-                    PlayerView(c).apply {
+                    (if (zoomable) texturePlayerView(c) else PlayerView(c)).apply {
                         useController = false
                         resizeMode = if (stretch) AspectRatioFrameLayout.RESIZE_MODE_FILL
                         else AspectRatioFrameLayout.RESIZE_MODE_FIT
