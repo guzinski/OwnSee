@@ -3,3 +3,8 @@ bin/
 node_modules/
 PASSWORDS
 data/
+# tinytuya scan output (device IDs, IPs, keys)
+snapshot.json
+devices.json
+tuya-raw.json
+tinytuya.json

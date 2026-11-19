@@ -46,6 +46,7 @@ cd android && ANDROID_HOME=~/Android/Sdk ./gradlew assembleDebug --no-daemon   #
 adb connect <phone-ip>:<port> && adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
+- **Every new app version must be published.** When you bump `versionCode`/`versionName` (`app/build.gradle.kts`, both together; the phone only treats a higher `versionCode` as an update), run `bash scripts/publish-apk.sh` so the hub's download link (`/app/ownsee.apk`, the "Get the app" QR) serves it. It builds the signed release and writes `data/app/`; the hub picks it up without a restart. A version that isn't published isn't done.
 - **AGP 9 compiles Kotlin itself.** Don't add the `org.jetbrains.kotlin.android` plugin; only the Compose compiler plugin is applied, and its version (in `gradle/libs.versions.toml`) sets the Kotlin version.
 - **compileSdk is 37** because current AndroidX libraries require it; targetSdk stays 36.
 - **Screens:** Home (`GridScreen`) is the live grid on sub streams; tapping a camera opens `ViewerScreen`, which starts live on main and plays recordings in place. Colours, type and shared controls are in `ui/Theme.kt`; the fonts are bundled in `res/font` (no downloadable fonts, which would call Google).
