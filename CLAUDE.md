@@ -8,6 +8,8 @@ Camera Hub is a self-hosted, ad-free ONVIF/NVR viewer: a small home hub serves a
 
 In normal use the hub runs as the systemd service `ownsee-hub` (`scripts/install-service.sh`), not from a terminal. **Backup, restore, fresh install, VPS rebuild and the rules for handling secrets are in `docs/OPERATIONS.md`; follow it for any of those tasks.**
 
+**The production hub may not be this machine.** A checkout used for development can sit on a different machine from the running hub (for example after "Restore on a new machine" moved it to a home server or VM). Before restarting `ownsee-hub`, touching `wg-quick@wg0` or editing `data/`, check which machine is serving the phones. Never bring up the WireGuard tunnel with the hub's key on a second machine while another hub uses it: the two fight over the tunnel and every phone loses remote access. A dev copy on another machine runs with `npm start` and its own `data/`, with no tunnel.
+
 ```bash
 sudo systemctl restart ownsee-hub   # after code or .env.local changes; logs: journalctl -u ownsee-hub -f
 npm start        # node src/server.ts — the hub, on :3000; spawns bin/go2rtc (stop the service first)
