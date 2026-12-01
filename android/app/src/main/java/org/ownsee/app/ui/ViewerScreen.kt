@@ -86,7 +86,7 @@ import org.ownsee.app.Snapshots
  * A recording in progress: the day's segments, where playback started, and
  * how far into that first segment (seconds; set by a seek past the buffer).
  */
-private data class Playback(val segments: List<Segment>, val start: Int, val offsetSec: Long = 0)
+private data class Playback(val segments: List<Segment>, val start: Int, val offsetSec: Long = 0, val nonce: Int = 0)
 
 /**
  * One camera. It opens live in HD; picking a day and hour below plays that
@@ -189,7 +189,7 @@ fun ViewerScreen(hub: HubClient, camera: CameraInfo, onBack: () -> Unit) {
                         LiveVideo(hub.liveUrl(it.id), Modifier.fillMaxSize(), keepScreenOn = true, zoomable = true)
                     }
                 } else {
-                    RecordingPlayer(hub, camera, p.segments, p.start, paused, p.offsetSec, sd = sdMode, onSegment = { current = it }, onPlayer = { recPlayer = it }, modifier = Modifier.fillMaxSize())
+                    RecordingPlayer(hub, camera, p.segments, p.start, paused, p.offsetSec, sd = sdMode, nonce = p.nonce, onSegment = { current = it }, onPlayer = { recPlayer = it }, modifier = Modifier.fillMaxSize())
                 }
             }
             val showPad = ptzOn && camera.ptz && playback == null
@@ -207,9 +207,11 @@ fun ViewerScreen(hub: HubClient, camera: CameraInfo, onBack: () -> Unit) {
                     onSeekFar = { ms ->
                         showChrome()
                         val i = current
-                        if (p != null && i != null) {
+                        if (p != null && i != null && i in p.segments.indices) {
+                            // Close the old HTTP/DVRIP stream immediately before the new offset connects.
+                            recPlayer?.stop()
                             val last = (p.segments[i].durationSec - 2).coerceAtLeast(0L) // the hub needs some file left
-                            playback = Playback(p.segments, i, (ms / 1000).coerceIn(0L, last))
+                            playback = Playback(p.segments, i, (ms / 1000).coerceIn(0L, last), p.nonce + 1)
                             paused = false
                         }
                     },
@@ -219,10 +221,11 @@ fun ViewerScreen(hub: HubClient, camera: CameraInfo, onBack: () -> Unit) {
                         prefs.edit().putBoolean("sd_mode", sdMode).apply()
                         showChrome()
                         val i = current
-                        if (p != null && i != null) {
+                        if (p != null && i != null && i in p.segments.indices) {
                             val posSec = (offsetMs + (recPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L)) / 1000L
+                            recPlayer?.stop()
                             val last = (p.segments[i].durationSec - 2).coerceAtLeast(0L)
-                            playback = Playback(p.segments, i, posSec.coerceIn(0L, last))
+                            playback = Playback(p.segments, i, posSec.coerceIn(0L, last), p.nonce + 1)
                         }
                     },
                     onBack = goBack,

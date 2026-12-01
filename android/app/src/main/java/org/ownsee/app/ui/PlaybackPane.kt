@@ -56,13 +56,14 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import java.time.LocalDate
+import kotlinx.coroutines.delay
 import org.ownsee.app.CameraInfo
 import org.ownsee.app.Downloads
 import org.ownsee.app.HubClient
@@ -256,6 +257,7 @@ fun RecordingPlayer(
     paused: Boolean,
     offsetSec: Long = 0, // the first segment starts this far in (a seek past the buffer)
     sd: Boolean = false,
+    nonce: Int = 0,
     onSegment: (Int) -> Unit,
     onPlayer: (ExoPlayer?) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -265,9 +267,10 @@ fun RecordingPlayer(
     val started = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
     val report by rememberUpdatedState(onSegment)
     val reportPlayer by rememberUpdatedState(onPlayer)
-    var status by remember(segments, start, offsetSec, sd) { mutableStateOf<Int?>(R.string.loading_recording) }
+    var status by remember(segments, start, offsetSec, sd, nonce) { mutableStateOf<Int?>(R.string.loading_recording) }
+    var retries by remember(segments, start, offsetSec, sd, nonce) { mutableStateOf(0) }
 
-    val player = remember(segments, start, offsetSec, sd, started) {
+    val player = remember(segments, start, offsetSec, sd, nonce, started) {
         if (!started) null
         else ExoPlayer.Builder(ctx)
             // Keep 2 minutes already watched (like the web), so seeking back
@@ -281,7 +284,10 @@ fun RecordingPlayer(
             )
             .build().apply {
                 volume = 0f // open silent by default (recordings' G.711 audio off)
-                val data = DefaultDataSource.Factory(ctx)
+                // Remote seeks over VPS + NVR disk seek can take >8s (Media3's default read timeout).
+                val data = DefaultHttpDataSource.Factory()
+                    .setConnectTimeoutMs(15_000)
+                    .setReadTimeoutMs(45_000)
                 setMediaSources(
                     segments.drop(start).mapIndexed { i, seg ->
                         val skip = if (i == 0) offsetSec else 0L
@@ -299,6 +305,14 @@ fun RecordingPlayer(
             }
     }
     LaunchedEffect(player, paused) { player?.playWhenReady = !paused }
+    LaunchedEffect(player, retries) {
+        val p = player ?: return@LaunchedEffect
+        if (retries in 1..1) {
+            delay(1_200)
+            p.prepare()
+            p.playWhenReady = !paused
+        }
+    }
     DisposableEffect(player) {
         val p = player ?: return@DisposableEffect onDispose {}
         val listener = object : Player.Listener {
@@ -311,7 +325,12 @@ fun RecordingPlayer(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                status = R.string.cant_play
+                if (retries == 0) {
+                    retries = 1
+                    status = R.string.reconnecting
+                } else {
+                    status = R.string.cant_play
+                }
             }
         }
         p.addListener(listener)
