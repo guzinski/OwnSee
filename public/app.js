@@ -328,11 +328,17 @@ function pointerEnd(e) {
   const quick = e.timeStamp - tapStart.t < 300;
   tapStart = null;
   if (moved || !quick) return;
-  // Double tap: zoom in on that spot, or back out if already zoomed.
-  // Single tap: show or hide the video controls.
+  // Double tap: on recordings, left half skips -10s and right half skips +10s;
+  // on live view, zooms in on that spot or back out. Single tap toggles controls.
   if (e.timeStamp - lastTap.t < 350 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 40) {
-    if (zoom.s > 1) resetZoom();
-    else zoomAt(ZOOM_STEP, e.clientX, e.clientY);
+    if (playingIndex >= 0) {
+      const r = stage.getBoundingClientRect();
+      skipRecording(e.clientX >= r.left + r.width / 2 ? 10 : -10);
+    } else if (zoom.s > 1) {
+      resetZoom();
+    } else {
+      zoomAt(ZOOM_STEP, e.clientX, e.clientY);
+    }
     lastTap = { t: 0, x: 0, y: 0 };
   } else {
     lastTap = { t: e.timeStamp, x: e.clientX, y: e.clientY };
@@ -581,17 +587,12 @@ function attachSeek(video, max) {
   paint();
 }
 
-seek.addEventListener("input", () => {
-  seeking = true;
-  showControls(false);
-  seekTime.textContent = `${clock(Number(seek.value))} / ${clock(Number(seek.max))}`;
-});
-seek.addEventListener("change", () => {
-  seeking = false;
-  showControls();
+function seekRecordingTo(targetSec) {
   const video = mount.querySelector("video");
   if (!video || playingIndex < 0) return;
-  const want = Number(seek.value) - segOffset; // in the stream's own clock
+  const last = Math.max(0, Math.floor(Number(seek.max)) - 2); // the hub needs some file left
+  const clamped = Math.min(Math.max(0, targetSec), last);
+  const want = clamped - segOffset; // in the stream's own clock
   const b = video.buffered;
   // Already here (ahead, or up to 2 min back): just move.
   if (b.length && want >= b.start(0) && want <= b.end(b.length - 1) - 0.5) {
@@ -600,9 +601,37 @@ seek.addEventListener("change", () => {
   }
   // Not here: load the file from that point.
   const wasPaused = video.paused;
-  const last = Math.max(0, Math.floor(Number(seek.max)) - 2); // the hub needs some file left
-  playIndex(playingIndex, Math.min(Math.max(0, Math.floor(Number(seek.value))), last));
+  playIndex(playingIndex, Math.floor(clamped));
   if (wasPaused) mount.querySelector("video")?.addEventListener("playing", (e) => e.target.pause(), { once: true });
+}
+
+let skipBadgeTimer = null;
+function showSkipBadge(deltaSec) {
+  stage.querySelector(".skip-badge")?.remove();
+  clearTimeout(skipBadgeTimer);
+  const badge = document.createElement("div");
+  badge.className = `skip-badge ${deltaSec > 0 ? "right" : "left"}`;
+  badge.textContent = deltaSec > 0 ? `+${deltaSec}s` : `${deltaSec}s`;
+  stage.append(badge);
+  skipBadgeTimer = setTimeout(() => badge.remove(), 700);
+}
+
+function skipRecording(deltaSec) {
+  const video = mount.querySelector("video");
+  if (!video || playingIndex < 0) return;
+  showSkipBadge(deltaSec);
+  seekRecordingTo(segOffset + video.currentTime + deltaSec);
+}
+
+seek.addEventListener("input", () => {
+  seeking = true;
+  showControls(false);
+  seekTime.textContent = `${clock(Number(seek.value))} / ${clock(Number(seek.max))}`;
+});
+seek.addEventListener("change", () => {
+  seeking = false;
+  showControls();
+  seekRecordingTo(Number(seek.value));
 });
 
 pauseBtn.addEventListener("click", () => {

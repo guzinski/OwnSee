@@ -168,6 +168,15 @@ fun ViewerScreen(hub: HubClient, camera: CameraInfo, onBack: () -> Unit) {
     // The recording player publishes itself here so the control bar can show a
     // seek slider; null while live or between recordings.
     var recPlayer by remember { mutableStateOf<ExoPlayer?>(null) }
+    // Brief "+10s" / "-10s" feedback badge on double-tap skip.
+    var skipBadge by remember { mutableStateOf<Int?>(null) }
+    var skipBadgeTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(skipBadgeTick) {
+        if (skipBadge != null) {
+            delay(700)
+            skipBadge = null
+        }
+    }
 
     Column(Modifier.fillMaxSize().background(Ground)) {
         Box(
@@ -181,9 +190,37 @@ fun ViewerScreen(hub: HubClient, camera: CameraInfo, onBack: () -> Unit) {
             val p = playback
             val offsetMs = if (p != null && current == p.start) p.offsetSec * 1000L else 0L
             // Pinch to zoom, like a photo. Starts unzoomed for each new stream
-            // and when the phone turns. A tap shows or hides the controls.
+            // and when the phone turns. A tap shows or hides the controls; on
+            // recordings, double-tapping left/right skips -10s/+10s.
             val zoom = remember(p, landscape) { ZoomState() }
-            ZoomBox(zoom, videoModifier, onTap = { chrome = !chrome }) {
+            ZoomBox(
+                zoom,
+                videoModifier,
+                onTap = { chrome = !chrome },
+                onDoubleTap = if (p != null) {
+                    { right ->
+                        val deltaSec = if (right) 10 else -10
+                        skipBadge = deltaSec
+                        skipBadgeTick++
+                        val i = current
+                        val player = recPlayer
+                        if (i != null && i in p.segments.indices && player != null) {
+                            val durMs = p.segments[i].durationSec * 1000L
+                            val nowMs = offsetMs + player.currentPosition.coerceAtLeast(0L)
+                            val bufMs = offsetMs + player.bufferedPosition.coerceAtLeast(0L)
+                            val lastMs = (durMs - 2_000L).coerceAtLeast(0L)
+                            val target = (nowMs + deltaSec * 1000L).coerceIn(0L, lastMs)
+                            if (target in (nowMs - 115_000L).coerceAtLeast(offsetMs)..(bufMs - 500L)) {
+                                player.seekTo(target - offsetMs)
+                            } else {
+                                player.stop()
+                                playback = Playback(p.segments, i, target / 1000L, p.nonce + 1)
+                                paused = false
+                            }
+                        }
+                    }
+                } else null,
+            ) {
                 if (p == null) {
                     camera.stream(if (sdMode) "sub" else "main")?.let {
                         LiveVideo(hub.liveUrl(it.id), Modifier.fillMaxSize(), keepScreenOn = true, zoomable = true)
@@ -191,6 +228,19 @@ fun ViewerScreen(hub: HubClient, camera: CameraInfo, onBack: () -> Unit) {
                 } else {
                     RecordingPlayer(hub, camera, p.segments, p.start, paused, p.offsetSec, sd = sdMode, nonce = p.nonce, onSegment = { current = it }, onPlayer = { recPlayer = it }, modifier = Modifier.fillMaxSize())
                 }
+            }
+            skipBadge?.let { delta ->
+                Text(
+                    if (delta > 0) "+${delta}s" else "${delta}s",
+                    Modifier
+                        .align(if (delta > 0) Alignment.CenterEnd else Alignment.CenterStart)
+                        .padding(horizontal = 36.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0xB80A1414))
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = Color.White,
+                )
             }
             val showPad = ptzOn && camera.ptz && playback == null
             if (chrome) {

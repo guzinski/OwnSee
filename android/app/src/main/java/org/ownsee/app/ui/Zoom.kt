@@ -64,8 +64,15 @@ class ZoomState {
  * doesn't fight anything else. Only [content] scales; draw controls outside.
  */
 @Composable
-fun ZoomBox(state: ZoomState, modifier: Modifier = Modifier, onTap: () -> Unit = {}, content: @Composable () -> Unit) {
+fun ZoomBox(
+    state: ZoomState,
+    modifier: Modifier = Modifier,
+    onTap: () -> Unit = {},
+    onDoubleTap: ((rightHalf: Boolean) -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
     val tap by rememberUpdatedState(onTap)
+    val doubleTap by rememberUpdatedState(onDoubleTap)
     Box(
         modifier
             .clipToBounds()
@@ -99,8 +106,14 @@ fun ZoomBox(state: ZoomState, modifier: Modifier = Modifier, onTap: () -> Unit =
                     if (now - lastTapAt < viewConfiguration.doubleTapTimeoutMillis &&
                         (down.position - lastTapPos).getDistance() < viewConfiguration.touchSlop * 3
                     ) {
-                        if (state.zoomed) state.reset()
-                        else state.transform(ZOOM_STEP, down.position - center, Offset.Zero, size.toSize())
+                        val dt = doubleTap
+                        if (dt != null) {
+                            dt(down.position.x >= size.width / 2f)
+                        } else if (state.zoomed) {
+                            state.reset()
+                        } else {
+                            state.transform(ZOOM_STEP, down.position - center, Offset.Zero, size.toSize())
+                        }
                         lastTapAt = 0L
                     } else {
                         lastTapAt = now
