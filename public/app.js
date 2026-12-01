@@ -4,15 +4,11 @@
 // picked by day and hour. No build step, no external deps.
 import { longDay, numericDate, shortDay, t } from "/i18n.js";
 
-// The home-network page needs the hub password (paired phones don't). Check
-// before loading the player: it comes through /go2rtc/, which needs a login,
-// and a failed static import would stop this whole script.
-const auth = await fetch("/api/auth").then((r) => (r.ok ? r.json() : { loggedIn: true })).catch(() => ({ loggedIn: true }));
-if (!auth.loggedIn) {
-  location.replace("/login.html");
-  await new Promise(() => {}); // stop here while the browser navigates
-}
-await import("/go2rtc/video-stream.js");
+// Kick off API requests and the player module in parallel to avoid a
+// 3-step sequential startup waterfall; if the hub says 401 we redirect to login.
+const sourcesReq = fetch("/api/sources");
+const healthReq = fetch("/api/health").then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+const playerReq = import("/go2rtc/video-stream.js").catch(() => null);
 
 const PLAYER_MODE = "mse,webrtc,mjpeg"; // MSE first so H.265 channels play
 const DAYS_BACK = 60;
@@ -61,9 +57,32 @@ function makePlayer(streamId) {
   // <video> when added to the page (oninit), so mute it there; setting it here
   // would find no video yet and the sound would play.
   const init = v.oninit.bind(v);
+  let catchup = null;
   v.oninit = () => {
     init();
     v.video.muted = true;
+    // Keep MSE live streams close to real time after network hiccups or tab switches.
+    clearInterval(catchup);
+    catchup = setInterval(() => {
+      if (!v.isConnected) {
+        clearInterval(catchup);
+        catchup = null;
+        return;
+      }
+      const vid = v.video;
+      const b = vid?.buffered;
+      if (!b || !b.length || vid.paused) return;
+      const edge = b.end(b.length - 1);
+      const lag = edge - vid.currentTime;
+      if (lag > 2.5) {
+        vid.currentTime = Math.max(b.start(0), edge - 0.3);
+        vid.playbackRate = 1;
+      } else if (lag > 1.0 && vid.playbackRate === 1) {
+        vid.playbackRate = 1.2;
+      } else if (lag < 0.35 && vid.playbackRate !== 1) {
+        vid.playbackRate = 1;
+      }
+    }, 1000);
   };
   return v;
 }
@@ -617,9 +636,11 @@ downloadBtn.addEventListener("click", async () => {
       }
     }
     if (!got) throw new Error(t("errNoVideo"));
-    const url = URL.createObjectURL(new Blob(chunks, { type: "video/mp4" }));
+    const blob = new Blob(chunks, { type: "video/mp4" });
+    chunks.length = 0; // release chunk references immediately to lower peak RAM
+    const url = URL.createObjectURL(blob);
     clickDownload(url, name);
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
     finish(t("dlSaved", { name }));
   } catch (e) {
     finish(abort.signal.aborted ? t("dlCancelled", { label }) : t("dlFailed", { reason: e.message }), 15000);
@@ -673,8 +694,10 @@ async function streamIntoVideo(video, url, msg) {
 
   const ms = new MS();
   video.disableRemotePlayback = true; // required for ManagedMediaSource
-  video.src = URL.createObjectURL(ms);
+  const objUrl = URL.createObjectURL(ms);
+  video.src = objUrl;
   await new Promise((r) => ms.addEventListener("sourceopen", r, { once: true }));
+  URL.revokeObjectURL(objUrl);
   ms.duration = duration;
   const sb = ms.addSourceBuffer(mime);
   const updated = () => new Promise((r) => sb.addEventListener("updateend", r, { once: true }));
@@ -718,13 +741,13 @@ async function init() {
   renderDays();
   renderHours(false);
   try {
-    const [sources, health] = await Promise.all([
-      fetch("/api/sources").then((r) => {
-        if (r.status === 401) location.replace("/login.html");
-        return r.json();
-      }),
-      fetch("/api/health").then((r) => r.json()),
-    ]);
+    const sourcesRes = await sourcesReq;
+    if (sourcesRes.status === 401) {
+      location.replace("/login.html");
+      return;
+    }
+    if (!sourcesRes.ok) throw new Error(`HTTP ${sourcesRes.status}`);
+    const [sources, health] = await Promise.all([sourcesRes.json(), healthReq, playerReq]);
     cameras = sources.flatMap((s) => s.cameras);
     statusEl.textContent = t(health.secure ? "awayEncrypted" : "onHomeNetwork");
     if (!cameras.length) {

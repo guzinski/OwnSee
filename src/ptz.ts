@@ -195,13 +195,19 @@ export async function handlePtz(req: http.IncomingMessage, url: URL, res: http.S
     }
     if (current) await stop(cameraId, target);
     const timer = setTimeout(() => void stop(cameraId, target).catch(() => {}), MOVE_HOLD_MS);
-    moving.set(cameraId, { move: m, timer });
-    await run(target, (c) => c.ptz(target.channel, m, true));
+    const entry = { move: m, timer };
+    moving.set(cameraId, entry);
+    try {
+      await run(target, (c) => c.ptz(target.channel, m, true));
+    } catch (err) {
+      if (moving.get(cameraId) === entry) {
+        clearTimeout(entry.timer);
+        moving.delete(cameraId);
+      }
+      throw err;
+    }
     reply(200, { ok: true });
   } catch (err) {
-    const m = moving.get(cameraId);
-    if (m) clearTimeout(m.timer);
-    moving.delete(cameraId);
     reply(502, { error: `NVR: ${(err as Error).message}` });
   }
 }

@@ -158,15 +158,18 @@ export async function handlePlayback(
         ts = new TsWriter(fmt);
         ffmpeg = spawn("ffmpeg", [
           "-hide_banner", "-loglevel", "error",
+          // Known single-track MPEG-TS input: skip ffmpeg's default 5 MB / 5 s
+          // probe so playback and downloads start outputting immediately.
+          "-probesize", "32768", "-analyzeduration", "0", "-fflags", "+nobuffer",
           // Gaps in the timeline are real (lost frames). Without this, ffmpeg
           // treats any jump over 10 s as a glitch and closes it up.
           "-dts_delta_threshold", "86400",
           "-f", "mpegts", "-i", "pipe:0",
           "-c", "copy",
           "-f", "mp4", "-movflags", "frag_keyframe+empty_moov+default_base_moof",
-          // Flush fragments incrementally so the browser can play/seek while the
-          // segment is still downloading (otherwise ffmpeg buffers until EOF).
-          "-frag_duration", "500000", "-flush_packets", "1",
+          // Streaming playback needs frequent flushes so the player can start
+          // and seek while data arrives; file downloads skip the extra overhead.
+          ...(!download ? ["-frag_duration", "500000", "-flush_packets", "1"] : []),
           "pipe:1",
         ]);
         res.writeHead(200, {
@@ -194,8 +197,15 @@ export async function handlePlayback(
     });
     video.on("error", (e) => {
       console.error("[playback]", e.message);
-      if (!res.headersSent) res.writeHead(502);
-      res.end();
+      ffmpeg?.kill("SIGKILL");
+      if (!res.headersSent) {
+        res.writeHead(502);
+        res.end();
+      } else {
+        // Destroy after headers are sent so clients see an aborted transfer
+        // instead of saving a truncated MP4 as a complete 200 OK response.
+        res.destroy();
+      }
     });
     video.on("end", () => {
       if (!ffmpeg?.stdin) {

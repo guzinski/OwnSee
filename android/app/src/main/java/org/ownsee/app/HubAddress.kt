@@ -5,6 +5,10 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /** How the app reached the hub this time. */
 enum class Route { Home, Remote }
@@ -61,25 +65,74 @@ object HubAddress {
 
     /**
      * Pick the address to use right now. Blocking: run off the main thread.
-     * The LAN address gets a short timeout, so away from home the remote one
-     * is tried quickly.
+     * When both LAN and remote addresses exist, probes them in parallel so
+     * away-from-home startup doesn't stall waiting for the LAN timeout, while
+     * still preferring LAN if it answers promptly.
      */
     fun resolve(ctx: Context): Pair<HubClient, Route> {
         val lan = lan(ctx)
         val remote = remote(ctx)
+        val notPaired = ctx.getString(R.string.not_paired)
         var lastError: Exception? = null
-        if (lan != null) {
+        if (lan != null && remote != null) {
+            val lanDone = CountDownLatch(1)
+            val remDone = CountDownLatch(1)
+            val anyDone = CountDownLatch(1)
+            val lanErr = AtomicReference<Exception?>()
+            val remErr = AtomicReference<Exception?>()
+            val lanOk = AtomicBoolean(false)
+            val remOk = AtomicBoolean(false)
+
+            Thread {
+                try {
+                    ping(lan, 1_500)
+                    lanOk.set(true)
+                } catch (e: Exception) {
+                    lanErr.set(e)
+                } finally {
+                    lanDone.countDown()
+                    anyDone.countDown()
+                }
+            }.start()
+
+            Thread {
+                try {
+                    ping(remote, 10_000)
+                    remOk.set(true)
+                } catch (e: Exception) {
+                    remErr.set(e)
+                } finally {
+                    remDone.countDown()
+                    anyDone.countDown()
+                }
+            }.start()
+
+            // Wait until either probe finishes.
+            anyDone.await(10_500, TimeUnit.MILLISECONDS)
+            if (lanOk.get()) return HubClient(lan, notPaired) to Route.Home
+            if (remOk.get()) {
+                // Give LAN a brief grace window in case we're at home and remote replied first.
+                lanDone.await(350, TimeUnit.MILLISECONDS)
+                return if (lanOk.get()) HubClient(lan, notPaired) to Route.Home
+                else HubClient(remote, notPaired) to Route.Remote
+            }
+            // One failed first (usually LAN); wait for the other to finish.
+            if (lanDone.count > 0) lanDone.await(1_500, TimeUnit.MILLISECONDS)
+            if (remDone.count > 0) remDone.await(10_000, TimeUnit.MILLISECONDS)
+            if (lanOk.get()) return HubClient(lan, notPaired) to Route.Home
+            if (remOk.get()) return HubClient(remote, notPaired) to Route.Remote
+            lastError = remErr.get() ?: lanErr.get()
+        } else if (lan != null) {
             try {
                 ping(lan, 1_500)
-                return HubClient(lan, ctx.getString(R.string.not_paired)) to Route.Home
+                return HubClient(lan, notPaired) to Route.Home
             } catch (e: Exception) {
                 lastError = e
             }
-        }
-        if (remote != null) {
+        } else if (remote != null) {
             try {
                 ping(remote, 10_000)
-                return HubClient(remote, ctx.getString(R.string.not_paired)) to Route.Remote
+                return HubClient(remote, notPaired) to Route.Remote
             } catch (e: Exception) {
                 lastError = e
             }

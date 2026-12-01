@@ -69,7 +69,7 @@ fun LiveVideo(
             // Small buffers: start fast and stay close to real time.
             .setLoadControl(
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(1_000, 4_000, 250, 500)
+                    .setBufferDurationsMs(500, 2_000, 100, 250)
                     .build(),
             )
             .build()
@@ -118,8 +118,11 @@ fun LiveVideo(
             }
             val ahead = p.totalBufferedDuration
             val speed = p.playbackParameters.speed
-            if (ahead > 2_000 && speed == 1f) p.setPlaybackSpeed(1.15f)
-            else if (ahead < 700 && speed != 1f) p.setPlaybackSpeed(1f)
+            when {
+                ahead > 2_500 && speed < 1.5f -> p.setPlaybackSpeed(1.5f)
+                ahead > 1_000 && speed == 1f -> p.setPlaybackSpeed(1.2f)
+                ahead < 350 && speed != 1f -> p.setPlaybackSpeed(1f)
+            }
         }
     }
 

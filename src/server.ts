@@ -1,9 +1,8 @@
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
-import { readFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
-import { extname, join, normalize, resolve } from "node:path";
+import { readFile, stat } from "node:fs/promises";
+import { extname, join, normalize, resolve, sep } from "node:path";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { applyNvrTimezone, go2rtcApi, hubHost, hubPort, loadEnv } from "./config.ts";
@@ -57,8 +56,11 @@ function go2rtcTarget(): [string, number] {
 function proxyToGo2rtc(req: http.IncomingMessage, res: http.ServerResponse) {
   const [host, port] = go2rtcTarget();
   const path = req.url!.replace(/^\/go2rtc/, "") || "/";
+  // Never leak the hub's admin session cookie to go2rtc.
+  const headers: http.IncomingHttpHeaders = { ...req.headers };
+  delete headers.cookie;
   const upstream = http.request(
-    { host, port, path, method: req.method, headers: req.headers },
+    { host, port, path, method: req.method, headers },
     (up) => {
       res.writeHead(up.statusCode ?? 502, up.headers);
       up.pipe(res);
@@ -67,6 +69,7 @@ function proxyToGo2rtc(req: http.IncomingMessage, res: http.ServerResponse) {
       up.on("error", () => res.destroy());
     },
   );
+  upstream.on("socket", (s) => s.setNoDelay(true));
   upstream.on("error", () => {
     if (!res.headersSent) res.writeHead(502);
     res.end("go2rtc unavailable");
@@ -78,18 +81,44 @@ function proxyToGo2rtc(req: http.IncomingMessage, res: http.ServerResponse) {
 }
 
 async function serveStatic(req: http.IncomingMessage, res: http.ServerResponse) {
-  const urlPath = decodeURIComponent((req.url ?? "/").split("?")[0]);
+  let urlPath: string;
+  try {
+    urlPath = decodeURIComponent((req.url ?? "/").split("?")[0]);
+  } catch {
+    res.writeHead(400, { "content-type": "text/plain" });
+    res.end("Bad request");
+    return;
+  }
   const rel = normalize(urlPath === "/" ? "/index.html" : urlPath).replace(/^(\.\.[/\\])+/, "");
   const file = join(PUBLIC, rel);
-  if (!file.startsWith(PUBLIC) || !existsSync(file)) {
+  if (!file.startsWith(PUBLIC + sep)) {
     res.writeHead(404, { "content-type": "text/plain" });
     res.end("Not found");
     return;
   }
-  // no-cache: browsers may keep a copy but must check for a newer one each
-  // time, so page updates show up on a normal reload.
+  let st;
+  try {
+    st = await stat(file);
+  } catch {
+    st = null;
+  }
+  if (!st || !st.isFile()) {
+    res.writeHead(404, { "content-type": "text/plain" });
+    res.end("Not found");
+    return;
+  }
+  const etag = `W/"${st.size.toString(16)}-${Math.trunc(st.mtimeMs).toString(16)}"`;
+  // no-cache + ETag: browsers revalidate on reload and get a fast 304 when
+  // unchanged, so updates still show up immediately without re-downloading fonts/JS.
+  if (req.headers["if-none-match"] === etag) {
+    res.writeHead(304, { etag, "cache-control": "no-cache" });
+    res.end();
+    return;
+  }
   res.writeHead(200, {
     "content-type": MIME[extname(file)] ?? "application/octet-stream",
+    "content-length": String(st.size),
+    etag,
     "cache-control": "no-cache",
   });
   res.end(await readFile(file));
@@ -159,7 +188,10 @@ function handleUpgrade(req: http.IncomingMessage, socket: net.Socket, head: Buff
   const path = req.url.replace(/^\/go2rtc/, "") || "/";
   const [host, port] = go2rtcTarget();
   const up = net.connect(port, host, () => {
+    socket.setNoDelay(true);
+    up.setNoDelay(true);
     const headers = Object.entries(req.headers)
+      .filter(([k]) => k.toLowerCase() !== "cookie")
       .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : v}`)
       .join("\r\n");
     up.write(`GET ${path} HTTP/1.1\r\n${headers}\r\n\r\n`);

@@ -145,42 +145,53 @@ export class TsWriter {
 
   /** Split a payload into 188-byte packets, the first one starting the unit. */
   private packets(pid: number, payload: Buffer, opts?: { pcr: number; key: boolean }): Buffer {
-    const out: Buffer[] = [];
+    const firstRoom = opts ? 176 : 184;
+    const rem = Math.max(0, payload.length - firstRoom);
+    const totalPackets = 1 + Math.ceil(rem / 184);
+    const out = Buffer.allocUnsafe(totalPackets * 188);
+    let outPos = 0;
     let pos = 0;
     let first = true;
+    let cc = this.cc.get(pid) ?? 0;
     while (pos < payload.length || first) {
-      // Adaptation field: PCR and random-access flag on the first packet,
-      // stuffing on the last one so it fills 188 bytes.
-      let af: Buffer | null = null;
-      if (first && opts) {
-        const f = Buffer.alloc(8);
-        f[0] = 7;
-        f[1] = 0x10 | (opts.key ? 0x40 : 0);
-        pcrBytes(opts.pcr).copy(f, 2);
-        af = f;
-      }
-      const room = 184 - (af?.length ?? 0);
+      const hasPcr = first && !!opts;
+      const room = hasPcr ? 176 : 184;
       const left = payload.length - pos;
-      if (left < room) {
-        const stuff = room - left;
-        if (af) af = Buffer.concat([af, Buffer.alloc(stuff, 0xff)]);
-        else af = stuff === 1 ? Buffer.from([0]) : Buffer.concat([Buffer.from([stuff - 1, 0x00]), Buffer.alloc(stuff - 2, 0xff)]);
-        af[0] = af.length - 1;
+      const stuff = left < room ? room - left : 0;
+      const hasAf = hasPcr || stuff > 0;
+      const afLen = (hasPcr ? 8 : 0) + stuff;
+      const take = 184 - afLen;
+
+      // 4-byte TS header
+      out[outPos] = 0x47;
+      out[outPos + 1] = (first ? 0x40 : 0) | ((pid >> 8) & 0x1f);
+      out[outPos + 2] = pid & 0xff;
+      out[outPos + 3] = (hasAf ? 0x30 : 0x10) | cc;
+      cc = (cc + 1) & 0x0f;
+      outPos += 4;
+
+      if (hasAf) {
+        out[outPos] = afLen - 1;
+        if (hasPcr) {
+          out[outPos + 1] = 0x10 | (opts!.key ? 0x40 : 0);
+          pcrBytes(opts!.pcr).copy(out, outPos + 2);
+          if (stuff > 0) out.fill(0xff, outPos + 8, outPos + afLen);
+        } else if (afLen > 1) {
+          out[outPos + 1] = 0x00;
+          if (afLen > 2) out.fill(0xff, outPos + 2, outPos + afLen);
+        }
+        outPos += afLen;
       }
-      const take = 184 - (af?.length ?? 0);
-      const cc = this.cc.get(pid) ?? 0;
-      this.cc.set(pid, (cc + 1) & 0x0f);
-      const h = Buffer.from([
-        0x47,
-        (first ? 0x40 : 0) | ((pid >> 8) & 0x1f),
-        pid & 0xff,
-        (af ? 0x30 : 0x10) | cc,
-      ]);
-      out.push(h, af ?? Buffer.alloc(0), payload.subarray(pos, pos + take));
-      pos += take;
+
+      if (take > 0) {
+        payload.copy(out, outPos, pos, pos + take);
+        outPos += take;
+        pos += take;
+      }
       first = false;
     }
-    return Buffer.concat(out);
+    this.cc.set(pid, cc);
+    return out;
   }
 }
 

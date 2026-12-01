@@ -49,6 +49,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -257,41 +260,46 @@ fun RecordingPlayer(
     modifier: Modifier = Modifier,
 ) {
     val ctx = LocalContext.current
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val started = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
     val report by rememberUpdatedState(onSegment)
     val reportPlayer by rememberUpdatedState(onPlayer)
     var status by remember(segments, start, offsetSec) { mutableStateOf<Int?>(R.string.loading_recording) }
 
-    val player = remember(segments, start, offsetSec) {
-        ExoPlayer.Builder(ctx)
+    val player = remember(segments, start, offsetSec, started) {
+        if (!started) null
+        else ExoPlayer.Builder(ctx)
             // Keep 2 minutes already watched (like the web), so seeking back
-            // stays in memory instead of downloading the file again.
+            // stays in memory instead of downloading the file again. Small
+            // playback start thresholds (250/500 ms) keep opening and seeks snappy.
             .setLoadControl(
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(50_000, 120_000, 1_500, 3_000)
+                    .setBufferDurationsMs(50_000, 120_000, 250, 500)
                     .setBackBuffer(120_000, true)
                     .build(),
             )
             .build().apply {
-            volume = 0f // open silent by default (recordings' G.711 audio off)
-            val data = DefaultDataSource.Factory(ctx)
-            setMediaSources(
-                segments.drop(start).mapIndexed { i, seg ->
-                    val skip = if (i == 0) offsetSec else 0L
-                    val item = MediaItem.Builder()
-                        .setUri(hub.playbackUrl(camera.id, seg, skip))
-                        .setMediaId((start + i).toString())
-                        .build()
-                    val lengthUs = (seg.durationSec - skip).coerceAtLeast(1L) * 1_000_000L
-                    ProgressiveMediaSource.Factory(data, SeekableFmp4Factory(lengthUs))
-                        .createMediaSource(item)
-                },
-            )
-            prepare()
-            playWhenReady = true
-        }
+                volume = 0f // open silent by default (recordings' G.711 audio off)
+                val data = DefaultDataSource.Factory(ctx)
+                setMediaSources(
+                    segments.drop(start).mapIndexed { i, seg ->
+                        val skip = if (i == 0) offsetSec else 0L
+                        val item = MediaItem.Builder()
+                            .setUri(hub.playbackUrl(camera.id, seg, skip))
+                            .setMediaId((start + i).toString())
+                            .build()
+                        val lengthUs = (seg.durationSec - skip).coerceAtLeast(1L) * 1_000_000L
+                        ProgressiveMediaSource.Factory(data, SeekableFmp4Factory(lengthUs))
+                            .createMediaSource(item)
+                    },
+                )
+                prepare()
+                playWhenReady = true
+            }
     }
-    LaunchedEffect(player, paused) { player.playWhenReady = !paused }
+    LaunchedEffect(player, paused) { player?.playWhenReady = !paused }
     DisposableEffect(player) {
+        val p = player ?: return@DisposableEffect onDispose {}
         val listener = object : Player.Listener {
             override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
                 item?.mediaId?.toIntOrNull()?.let { report(it) }
@@ -305,31 +313,33 @@ fun RecordingPlayer(
                 status = R.string.cant_play
             }
         }
-        player.addListener(listener)
-        reportPlayer(player) // let the control bar drive a seek slider
+        p.addListener(listener)
+        reportPlayer(p) // let the control bar drive a seek slider
         onDispose {
             reportPlayer(null)
-            player.removeListener(listener)
-            player.release()
+            p.removeListener(listener)
+            p.release()
         }
     }
 
     Box(modifier) {
-        AndroidView(
-            factory = { c ->
-                texturePlayerView(c).apply { // TextureView: the viewer zooms it
-                    useController = false
-                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    setShutterBackgroundColor(AndroidColor.BLACK)
-                    keepScreenOn = true
-                    isClickable = false
-                    isFocusable = false
-                }
-            },
-            update = { it.player = player },
-            onRelease = { it.player = null },
-            modifier = Modifier.fillMaxSize(),
-        )
+        if (player != null) {
+            AndroidView(
+                factory = { c ->
+                    texturePlayerView(c).apply { // TextureView: the viewer zooms it
+                        useController = false
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        setShutterBackgroundColor(AndroidColor.BLACK)
+                        keepScreenOn = true
+                        isClickable = false
+                        isFocusable = false
+                    }
+                },
+                update = { it.player = player },
+                onRelease = { it.player = null },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
         status?.let {
             Text(
                 stringResource(it),

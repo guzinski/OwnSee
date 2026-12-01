@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { SOURCES_FILE, ensureDataDir } from "./config.ts";
 import { DvripClient } from "./dvrip.ts";
 
@@ -57,11 +57,23 @@ function channelsFromEnv(): number | null {
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
+let sourcesCache: { mtimeMs: number; data: Source[] } | null = null;
+
 function readSources(): Source[] | null {
-  if (!existsSync(SOURCES_FILE)) return null;
+  let mtimeMs: number;
   try {
-    return JSON.parse(readFileSync(SOURCES_FILE, "utf8")) as Source[];
+    mtimeMs = statSync(SOURCES_FILE).mtimeMs;
   } catch {
+    sourcesCache = null;
+    return null;
+  }
+  if (sourcesCache && sourcesCache.mtimeMs === mtimeMs) return sourcesCache.data;
+  try {
+    const data = JSON.parse(readFileSync(SOURCES_FILE, "utf8")) as Source[];
+    sourcesCache = { mtimeMs, data };
+    return data;
+  } catch {
+    sourcesCache = null;
     return null; // corrupt: re-seeded
   }
 }
@@ -114,6 +126,11 @@ export function loadSources(): Source[] {
 export function saveSources(sources: Source[]): void {
   ensureDataDir();
   writeFileSync(SOURCES_FILE, JSON.stringify(sources, null, 2));
+  try {
+    sourcesCache = { mtimeMs: statSync(SOURCES_FILE).mtimeMs, data: sources };
+  } catch {
+    sourcesCache = null;
+  }
 }
 
 /** Flatten every stream across all sources into go2rtc's streams map. */

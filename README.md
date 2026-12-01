@@ -102,6 +102,8 @@ an already-running go2rtc on `127.0.0.1:1984`, instead of spawning its own.
 | `HUB_PUBLIC_URL` | unset | Remote address phones use, e.g. `https://<vps-ip>:8443`; goes into the pairing QR |
 | `HUB_LAN_URL` | page origin | Home address phones use, e.g. `http://<hub-lan-ip>:3000`. Needed when you open the web UI via `localhost` |
 | `HUB_TUNNEL_PREFIX` | unset | Clients from this address prefix (the WireGuard tunnel, e.g. `10.66.0.`) are refused on the plain-HTTP port. Set it when you set up remote access |
+| `HUB_DEPLOY_HOST` | unset | Optional SSH target (`<user>@<hub-lan-ip>`) for `scripts/publish-apk.sh` to sync `data/app/` when building on a separate dev machine |
+| `HUB_DEPLOY_DIR` | `~/onvif` | Repo path on `HUB_DEPLOY_HOST` where `data/app/` lives |
 
 All of these can go in `.env.local` or the real environment (the real environment wins).
 
@@ -198,8 +200,12 @@ as a separate app, "OwnSee (dev)".
 **Release builds** are signed with a key kept outside the repo
 (`~/.ownsee/signing.properties`, or `OWNSEE_SIGNING=<path>`). Android only installs an
 update over an existing app when both are signed with the same key, so back it up (see
-docs/OPERATIONS.md). `bash scripts/publish-apk.sh` builds the release and hands it to the
-hub, which offers it under Phones → "Get the app" (`/app/ownsee.apk`).
+docs/OPERATIONS.md). `bash scripts/publish-apk.sh` builds the release and writes
+`data/app/ownsee.apk` + `data/app/ownsee.json`, which the hub serves under Phones → "Get
+the app" (`/app/ownsee.apk`) without a restart. When building on a separate dev machine,
+copy `data/app/ownsee.apk` and `data/app/ownsee.json` to the production hub (or set
+`HUB_DEPLOY_HOST` and `HUB_DEPLOY_DIR` in `.env.local` so `publish-apk.sh` syncs them
+automatically).
 
 ## Roadmap
 

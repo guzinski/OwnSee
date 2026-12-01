@@ -76,9 +76,10 @@ export class DvripClient {
   private sock: net.Socket | null = null;
   private session = 0;
   private seq = 0;
-  private buf = Buffer.alloc(0);
+  private buf: Buffer = Buffer.alloc(0);
   private jsonWaiters: ((m: { msg: number; body: string }) => void)[] = [];
   private onData: ((payload: Buffer) => void) | null = null;
+  private closedByUser = false;
   private host: string;
   private port: number;
   private user: string;
@@ -109,29 +110,40 @@ export class DvripClient {
   }
 
   private handle(chunk: Buffer): void {
-    this.buf = Buffer.concat([this.buf, chunk]);
-    while (this.buf.length >= 20) {
-      const len = this.buf.readInt32LE(16);
-      if (this.buf.length < 20 + len) break;
-      const msg = this.buf.readUInt16LE(14);
-      const payload = this.buf.subarray(20, 20 + len);
-      this.buf = this.buf.subarray(20 + len);
+    this.buf = this.buf.length ? Buffer.concat([this.buf, chunk]) : chunk;
+    let off = 0;
+    while (this.buf.length - off >= 20) {
+      const len = this.buf.readUInt32LE(off + 16);
+      if (len > 16 * 1024 * 1024) {
+        this.sock?.destroy(new Error(`DVRIP packet too large (${len})`));
+        return;
+      }
+      if (this.buf.length - off < 20 + len) break;
+      const msg = this.buf.readUInt16LE(off + 14);
+      const payload = this.buf.subarray(off + 20, off + 20 + len);
+      off += 20 + len;
       if (msg === MSG.PLAY_DATA && this.onData) {
-        this.onData(Buffer.from(payload));
+        this.onData(payload);
       } else {
         const w = this.jsonWaiters.shift();
         if (w) w({ msg, body: payload.toString("utf8").replace(/\0+$/, "") });
       }
     }
+    this.buf = off === this.buf.length ? Buffer.alloc(0) : off > 0 ? Buffer.from(this.buf.subarray(off)) : this.buf;
   }
 
   private recvJson(): Promise<{ msg: number; body: string }> {
     return new Promise((resolve, reject) => {
-      const t = setTimeout(() => reject(new Error("DVRIP response timeout")), 10000);
-      this.jsonWaiters.push((m) => {
+      const waiter = (m: { msg: number; body: string }) => {
         clearTimeout(t);
         resolve(m);
-      });
+      };
+      const t = setTimeout(() => {
+        const idx = this.jsonWaiters.indexOf(waiter);
+        if (idx >= 0) this.jsonWaiters.splice(idx, 1);
+        reject(new Error("DVRIP response timeout"));
+      }, 10000);
+      this.jsonWaiters.push(waiter);
     });
   }
 
@@ -259,9 +271,15 @@ export class DvripClient {
       TransMode: "TCP",
     };
     const deframer = new Deframer();
-    const out = Object.assign(new Readable({ objectMode: true, read() {} }), {
-      frameRate: () => frameRate(deframer.fps),
-    });
+    const out = Object.assign(
+      new Readable({
+        objectMode: true,
+        read: () => {
+          this.sock?.resume();
+        },
+      }),
+      { frameRate: () => frameRate(deframer.fps) },
+    );
     let ended = false;
     this.onData = (payload) => {
       if (ended) return;
@@ -272,7 +290,11 @@ export class DvripClient {
         out.push(null);
         return;
       }
-      for (const f of deframer.push(payload)) out.push(f);
+      let ok = true;
+      for (const f of deframer.push(payload)) {
+        if (!out.push(f)) ok = false;
+      }
+      if (!ok) this.sock?.pause();
     };
 
     (async () => {
@@ -294,18 +316,29 @@ export class DvripClient {
           }),
         );
       } catch (err) {
+        ended = true;
         out.destroy(err as Error);
       }
     })();
 
+    this.sock!.once("error", (err) => {
+      if (!ended) {
+        ended = true;
+        out.destroy(err);
+      }
+    });
     this.sock!.once("close", () => {
-      if (!ended) out.push(null);
-      ended = true;
+      if (!ended) {
+        ended = true;
+        if (this.closedByUser) out.push(null);
+        else out.destroy(new Error("NVR connection closed unexpectedly"));
+      }
     });
     return out;
   }
 
   close(): void {
+    this.closedByUser = true;
     this.onData = null;
     this.sock?.destroy();
     this.sock = null;
@@ -331,13 +364,13 @@ function clockTime(v: number): number {
 /** Streaming Xiongmai de-framer: emits H.264/H.265 Annex-B video frames,
  *  dropping audio and the proprietary frame headers, across TCP chunks. */
 class Deframer {
-  private buf = Buffer.alloc(0);
+  private buf: Buffer = Buffer.alloc(0);
   /** Frame rate from the first I-frame header (byte 5). It jitters by one
    *  (a 15 fps camera reports 15 or 16), so use frameRate() for the real one. */
   fps: number | undefined;
 
   push(chunk: Buffer): Frame[] {
-    this.buf = Buffer.concat([this.buf, chunk]);
+    this.buf = this.buf.length ? Buffer.concat([this.buf, chunk]) : chunk;
     const out: Frame[] = [];
     let p = 0;
     while (p + 8 <= this.buf.length) {
@@ -370,7 +403,7 @@ class Deframer {
         out.push({ data: Buffer.from(this.buf.subarray(p + hdr, p + hdr + len)), key: tag === 0xfc, stamp });
       p += hdr + len;
     }
-    this.buf = Buffer.from(this.buf.subarray(p));
+    this.buf = p === this.buf.length ? Buffer.alloc(0) : p > 0 ? Buffer.from(this.buf.subarray(p)) : this.buf;
     return out;
   }
 }

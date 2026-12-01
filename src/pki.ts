@@ -13,7 +13,7 @@
 
 import { execFileSync } from "node:child_process";
 import { X509Certificate, randomBytes, timingSafeEqual } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync, rmSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DATA_DIR } from "./config.ts";
@@ -105,21 +105,45 @@ function signCsrRaw(csrPem: string, subject: string, ext: string[]): string {
 
 // ---- paired devices ----
 
-export function loadDevices(): Device[] {
+let devicesCache: { mtimeMs: number; devices: Device[]; active: Set<string> } | null = null;
+
+function readDevicesCache(): { devices: Device[]; active: Set<string> } {
+  let mtimeMs: number;
   try {
-    return JSON.parse(readFileSync(DEVICES, "utf8")) as Device[];
+    mtimeMs = statSync(DEVICES).mtimeMs;
   } catch {
-    return [];
+    devicesCache = null;
+    return { devices: [], active: new Set() };
   }
+  if (devicesCache && devicesCache.mtimeMs === mtimeMs) return devicesCache;
+  try {
+    const devices = JSON.parse(readFileSync(DEVICES, "utf8")) as Device[];
+    const active = new Set(devices.filter((d) => !d.revoked).map((d) => d.fingerprint256));
+    devicesCache = { mtimeMs, devices, active };
+    return devicesCache;
+  } catch {
+    devicesCache = null;
+    return { devices: [], active: new Set() };
+  }
+}
+
+export function loadDevices(): Device[] {
+  return readDevicesCache().devices;
 }
 
 function saveDevices(devices: Device[]): void {
   writeFileSync(DEVICES, JSON.stringify(devices, null, 2) + "\n", { mode: 0o600 });
+  try {
+    const active = new Set(devices.filter((d) => !d.revoked).map((d) => d.fingerprint256));
+    devicesCache = { mtimeMs: statSync(DEVICES).mtimeMs, devices, active };
+  } catch {
+    devicesCache = null;
+  }
 }
 
 /** Is this client certificate (by fingerprint) a paired, non-revoked device? */
 export function isActiveDevice(fingerprint256: string): boolean {
-  return loadDevices().some((d) => d.fingerprint256 === fingerprint256 && !d.revoked);
+  return readDevicesCache().active.has(fingerprint256);
 }
 
 const revokeListeners: ((fingerprint256: string) => void)[] = [];

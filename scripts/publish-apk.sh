@@ -25,3 +25,17 @@ SHA=$(sha256sum "$OUT/ownsee.apk" | cut -d' ' -f1)
 printf '{"versionName":"%s","versionCode":%s,"size":%s,"sha256":"%s","published":"%s"}\n' \
   "$NAME" "$CODE" "$(stat -c%s "$OUT/ownsee.apk")" "$SHA" "$(date -Iseconds)" > "$OUT/ownsee.json"
 echo "Published OwnSee $NAME ($CODE) to data/app/; the hub serves it at /app/ownsee.apk"
+
+# Optional: if the production hub runs on another machine, set HUB_DEPLOY_HOST
+# (e.g. user@<hub-lan-ip>) and HUB_DEPLOY_DIR (default: ~/onvif) in .env.local
+# or the environment to copy data/app/ there automatically.
+if [ -f "$REPO/.env.local" ]; then
+  HUB_DEPLOY_HOST=${HUB_DEPLOY_HOST:-$(grep -E '^HUB_DEPLOY_HOST=' "$REPO/.env.local" | tail -1 | cut -d= -f2- || true)}
+  HUB_DEPLOY_DIR=${HUB_DEPLOY_DIR:-$(grep -E '^HUB_DEPLOY_DIR=' "$REPO/.env.local" | tail -1 | cut -d= -f2- || true)}
+fi
+if [ -n "${HUB_DEPLOY_HOST:-}" ]; then
+  REMOTE_DIR="${HUB_DEPLOY_DIR:-~/onvif}/data/app"
+  ssh "$HUB_DEPLOY_HOST" "mkdir -p $REMOTE_DIR"
+  scp -q "$OUT/ownsee.apk" "$OUT/ownsee.json" "$HUB_DEPLOY_HOST:$REMOTE_DIR/"
+  echo "Synced OwnSee $NAME ($CODE) to $HUB_DEPLOY_HOST:$REMOTE_DIR/"
+fi

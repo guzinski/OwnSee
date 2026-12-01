@@ -10,7 +10,7 @@
 // keeps only their SHA-256, in data/auth.json, so they survive restarts.
 
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type http from "node:http";
 import { DATA_DIR } from "./config.ts";
@@ -30,14 +30,26 @@ interface AuthData {
   sessions: Session[];
 }
 
+let authCache: { mtimeMs: number; data: AuthData } | null = null;
+
 function load(): AuthData {
-  if (!existsSync(AUTH_FILE)) return { sessions: [] };
+  let mtimeMs: number;
+  try {
+    mtimeMs = statSync(AUTH_FILE).mtimeMs;
+  } catch {
+    authCache = null;
+    return { sessions: [] };
+  }
+  if (authCache && authCache.mtimeMs === mtimeMs) return authCache.data;
   try {
     const d = JSON.parse(readFileSync(AUTH_FILE, "utf8"));
-    return { password: d.password, sessions: Array.isArray(d.sessions) ? d.sessions : [] };
+    const data: AuthData = { password: d.password, sessions: Array.isArray(d.sessions) ? d.sessions : [] };
+    authCache = { mtimeMs, data };
+    return data;
   } catch {
     // Corrupt file: fail closed (no password means nobody can log in remotely
     // from the LAN until it is set again).
+    authCache = null;
     return { sessions: [] };
   }
 }
@@ -46,6 +58,11 @@ function save(d: AuthData): void {
   const tmp = `${AUTH_FILE}.tmp`;
   writeFileSync(tmp, JSON.stringify(d, null, 2), { mode: 0o600 });
   renameSync(tmp, AUTH_FILE);
+  try {
+    authCache = { mtimeMs: statSync(AUTH_FILE).mtimeMs, data: d };
+  } catch {
+    authCache = null;
+  }
 }
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
