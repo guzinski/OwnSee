@@ -89,4 +89,6 @@
     <string name="move_left">Mover para a esquerda</string>
     <string name="move_right">Mover para a direita</string>
     <string name="move_failed">Não foi possível mover a câmera.</string>
+    <string name="quality_sd">Mudar para SD (menos dados)</string>
+    <string name="quality_hd">Mudar para HD</string>
 </resources>

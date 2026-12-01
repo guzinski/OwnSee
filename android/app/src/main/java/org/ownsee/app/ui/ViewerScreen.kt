@@ -96,6 +96,8 @@ private data class Playback(val segments: List<Segment>, val start: Int, val off
 @Composable
 fun ViewerScreen(hub: HubClient, camera: CameraInfo, onBack: () -> Unit) {
     val activity = LocalActivity.current
+    val ctx = LocalContext.current
+    val prefs = remember { ctx.getSharedPreferences("ownsee", android.content.Context.MODE_PRIVATE) }
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val today = remember { LocalDate.now() }
     val nowHour = remember { LocalDateTime.now().hour }
@@ -107,6 +109,7 @@ fun ViewerScreen(hub: HubClient, camera: CameraInfo, onBack: () -> Unit) {
     var current by remember { mutableStateOf<Int?>(null) } // playing segment
     var paused by remember { mutableStateOf(false) }
     var ptzOn by remember { mutableStateOf(false) } // pan/tilt pad shown
+    var sdMode by remember { mutableStateOf(prefs.getBoolean("sd_mode", false)) }
 
     LaunchedEffect(date, attempt) {
         segments = Load.Loading
@@ -142,13 +145,23 @@ fun ViewerScreen(hub: HubClient, camera: CameraInfo, onBack: () -> Unit) {
     }
     ViewerSystemBars(hidden = landscape)
 
-    // Landscape keeps only the picture until tapped.
+    // Auto-hide controls after a few seconds of playback (like YouTube/Netflix);
+    // tapping the video brings them back, and pausing or scrubbing keeps them up.
     var chrome by remember { mutableStateOf(true) }
-    LaunchedEffect(landscape, chrome) {
-        if (landscape && chrome) {
-            delay(4_000)
+    var chromeTick by remember { mutableIntStateOf(0) }
+    var scrubbing by remember { mutableStateOf(false) }
+    val showChrome = {
+        chrome = true
+        chromeTick++
+    }
+    LaunchedEffect(chrome, paused, scrubbing, playback, chromeTick) {
+        if (chrome && !paused && !scrubbing) {
+            delay(3_500)
             chrome = false
         }
+    }
+    LaunchedEffect(paused) {
+        if (paused) chrome = true
     }
 
     val seg = current?.let { i -> playback?.segments?.getOrNull(i) }
@@ -166,30 +179,33 @@ fun ViewerScreen(hub: HubClient, camera: CameraInfo, onBack: () -> Unit) {
                 if (landscape) Modifier.fillMaxSize()
                 else Modifier.fillMaxWidth().statusBarsPadding().aspectRatio(16f / 9f)
             val p = playback
+            val offsetMs = if (p != null && current == p.start) p.offsetSec * 1000L else 0L
             // Pinch to zoom, like a photo. Starts unzoomed for each new stream
-            // and when the phone turns. In landscape a tap shows the controls.
+            // and when the phone turns. A tap shows or hides the controls.
             val zoom = remember(p, landscape) { ZoomState() }
-            ZoomBox(zoom, videoModifier, onTap = { if (landscape) chrome = !chrome }) {
+            ZoomBox(zoom, videoModifier, onTap = { chrome = !chrome }) {
                 if (p == null) {
-                    camera.stream("main")?.let {
+                    camera.stream(if (sdMode) "sub" else "main")?.let {
                         LiveVideo(hub.liveUrl(it.id), Modifier.fillMaxSize(), keepScreenOn = true, zoomable = true)
                     }
                 } else {
-                    RecordingPlayer(hub, camera, p.segments, p.start, paused, p.offsetSec, onSegment = { current = it }, onPlayer = { recPlayer = it }, modifier = Modifier.fillMaxSize())
+                    RecordingPlayer(hub, camera, p.segments, p.start, paused, p.offsetSec, sd = sdMode, onSegment = { current = it }, onPlayer = { recPlayer = it }, modifier = Modifier.fillMaxSize())
                 }
             }
             val showPad = ptzOn && camera.ptz && playback == null
-            if (!landscape || chrome) {
+            if (chrome) {
                 VideoControls(
                     hub, camera,
                     seg = seg,
                     date = date,
                     today = today,
                     paused = paused,
+                    sd = sdMode,
                     player = if (seg != null) recPlayer else null,
                     // The player's clock starts at the offset only in the segment it began in.
-                    offsetMs = if (p != null && current == p.start) p.offsetSec * 1000L else 0L,
+                    offsetMs = offsetMs,
                     onSeekFar = { ms ->
+                        showChrome()
                         val i = current
                         if (p != null && i != null) {
                             val last = (p.segments[i].durationSec - 2).coerceAtLeast(0L) // the hub needs some file left
@@ -197,12 +213,24 @@ fun ViewerScreen(hub: HubClient, camera: CameraInfo, onBack: () -> Unit) {
                             paused = false
                         }
                     },
+                    onScrubbing = { scrubbing = it; if (!it) showChrome() },
+                    onToggleSd = {
+                        sdMode = !sdMode
+                        prefs.edit().putBoolean("sd_mode", sdMode).apply()
+                        showChrome()
+                        val i = current
+                        if (p != null && i != null) {
+                            val posSec = (offsetMs + (recPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L)) / 1000L
+                            val last = (p.segments[i].durationSec - 2).coerceAtLeast(0L)
+                            playback = Playback(p.segments, i, posSec.coerceIn(0L, last))
+                        }
+                    },
                     onBack = goBack,
-                    onPause = { paused = !paused },
-                    onLive = goLive,
-                    onFullScreen = toggleFullScreen,
+                    onPause = { paused = !paused; showChrome() },
+                    onLive = { goLive(); showChrome() },
+                    onFullScreen = { toggleFullScreen(); showChrome() },
                     ptzOn = ptzOn,
-                    onPtz = { ptzOn = !ptzOn },
+                    onPtz = { ptzOn = !ptzOn; showChrome() },
                     modifier = Modifier.matchParentSize(),
                 )
             }
@@ -256,9 +284,12 @@ private fun VideoControls(
     date: LocalDate,
     today: LocalDate,
     paused: Boolean,
+    sd: Boolean,
     player: ExoPlayer?,
     offsetMs: Long,
     onSeekFar: (Long) -> Unit,
+    onScrubbing: (Boolean) -> Unit,
+    onToggleSd: () -> Unit,
     onBack: () -> Unit,
     onPause: () -> Unit,
     onLive: () -> Unit,
@@ -309,14 +340,38 @@ private fun VideoControls(
                 // No title over the video (the user asked for it gone); the
                 // panel below shows a recording's time.
                 Spacer(Modifier.weight(1f))
+                QualityButton(sd = sd, onClick = onToggleSd)
                 if (seg == null && camera.ptz) {
                     RoundIconButton(Icons.Move, stringResource(R.string.move_camera), onPtz, selected = ptzOn)
                 }
                 if (seg == null) SaveFrameButton(hub, camera) else DownloadButton(hub, camera, seg)
                 RoundIconButton(Icons.FullScreen, stringResource(R.string.full_screen), onFullScreen)
             }
-            if (player != null && seg != null) RecordingSeekBar(player, seg.durationSec * 1000L, offsetMs, onSeekFar)
+            if (player != null && seg != null) RecordingSeekBar(player, seg.durationSec * 1000L, offsetMs, onSeekFar, onScrubbing)
         }
+    }
+}
+
+@Composable
+private fun QualityButton(sd: Boolean, onClick: () -> Unit) {
+    val label = stringResource(if (sd) R.string.quality_hd else R.string.quality_sd)
+    Box(
+        Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(if (sd) Ink else Color.White)
+            .semantics {
+                contentDescription = label
+                role = Role.Button
+            }
+            .clickable(onClick = onClick),
+        Alignment.Center,
+    ) {
+        Text(
+            if (sd) "SD" else "HD",
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+            color = if (sd) Color.White else Ink,
+        )
     }
 }
 
@@ -328,7 +383,13 @@ private fun VideoControls(
  */
 @Composable
 @OptIn(ExperimentalMaterial3Api::class) // custom slider track
-private fun RecordingSeekBar(player: ExoPlayer, durationMs: Long, offsetMs: Long, onSeekFar: (Long) -> Unit) {
+private fun RecordingSeekBar(
+    player: ExoPlayer,
+    durationMs: Long,
+    offsetMs: Long,
+    onSeekFar: (Long) -> Unit,
+    onScrubbing: (Boolean) -> Unit,
+) {
     // Positions here are in the whole file's time: the player's own clock
     // starts at [offsetMs] when playback began partway in.
     var position by remember(player, offsetMs) { mutableStateOf(offsetMs) }
@@ -350,8 +411,12 @@ private fun RecordingSeekBar(player: ExoPlayer, durationMs: Long, offsetMs: Long
     val colors = SliderDefaults.colors(thumbColor = Color.White)
     Slider(
         value = value,
-        onValueChange = { scrub = it },
+        onValueChange = {
+            if (scrub == null) onScrubbing(true)
+            scrub = it
+        },
         onValueChangeFinished = {
+            onScrubbing(false)
             scrub?.let {
                 val target = (it * denom).toLong()
                 val now = position

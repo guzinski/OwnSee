@@ -90,6 +90,7 @@ export async function handlePlayback(
   const begin = url.searchParams.get("begin") ?? "";
   const end = url.searchParams.get("end") ?? "";
   const download = url.searchParams.get("download") === "1";
+  const sd = !download && url.searchParams.get("quality") === "sd";
   const target = targetOf(camera);
   if (!target || !fileName || !begin || !end) {
     res.writeHead(400, { "content-type": "text/plain" });
@@ -165,7 +166,15 @@ export async function handlePlayback(
           // treats any jump over 10 s as a glitch and closes it up.
           "-dts_delta_threshold", "86400",
           "-f", "mpegts", "-i", "pipe:0",
-          "-c", "copy",
+          ...(sd
+            ? [
+                // Low-bitrate H.264 for slower networks (and browsers without H.265).
+                "-vf", "scale=-2:'min(480,ih)'",
+                "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
+                "-profile:v", "baseline", "-level", "3.1", "-pix_fmt", "yuv420p",
+                "-crf", "28", "-maxrate", "600k", "-bufsize", "1200k", "-g", "30",
+              ]
+            : ["-c", "copy"]),
           "-f", "mp4", "-movflags", "frag_keyframe+empty_moov+default_base_moof",
           // Streaming playback needs frequent flushes so the player can start
           // and seek while data arrives; file downloads skip the extra overhead.
@@ -177,7 +186,7 @@ export async function handlePlayback(
           "cache-control": "no-store",
           // The browser feeds this into MediaSource, which needs the exact codec
           // and the segment length up front (the stream itself has no duration).
-          "x-codec": codecString(frame.data, fmt),
+          "x-codec": sd ? "avc1.42e01f" : codecString(frame.data, fmt),
           "x-duration": String(duration),
           ...(download && {
             "content-disposition": `attachment; filename="${downloadName(target.name, begin)}"`,

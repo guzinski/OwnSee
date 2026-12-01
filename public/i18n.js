@@ -95,6 +95,8 @@ const MESSAGES = {
     moveLeft: "Move left",
     moveRight: "Move right",
     moveFailed: "Couldn't move the camera.",
+    qualitySd: "Switch to SD (lower data)",
+    qualityHd: "Switch to HD",
   },
   "pt-BR": {
     title: "OwnSee",
@@ -187,6 +189,8 @@ const MESSAGES = {
     moveLeft: "Mover para a esquerda",
     moveRight: "Mover para a direita",
     moveFailed: "Não foi possível mover a câmera.",
+    qualitySd: "Mudar para SD (menos dados)",
+    qualityHd: "Mudar para HD",
   },
 };
 

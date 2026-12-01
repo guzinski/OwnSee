@@ -35,7 +35,18 @@ if [ -f "$REPO/.env.local" ]; then
 fi
 if [ -n "${HUB_DEPLOY_HOST:-}" ]; then
   REMOTE_DIR="${HUB_DEPLOY_DIR:-~/onvif}/data/app"
-  ssh "$HUB_DEPLOY_HOST" "mkdir -p $REMOTE_DIR"
-  scp -q "$OUT/ownsee.apk" "$OUT/ownsee.json" "$HUB_DEPLOY_HOST:$REMOTE_DIR/"
+  if ssh "$HUB_DEPLOY_HOST" "mkdir -p '$REMOTE_DIR'" 2>/dev/null; then
+    scp -q "$OUT/ownsee.apk" "$OUT/ownsee.json" "$HUB_DEPLOY_HOST:$REMOTE_DIR/"
+  else
+    scp -q "$OUT/ownsee.apk" "$OUT/ownsee.json" "$HUB_DEPLOY_HOST:/tmp/"
+    ssh "$HUB_DEPLOY_HOST" "
+      OWNER=\$(stat -c '%U:%G' '${HUB_DEPLOY_DIR:-~/onvif}')
+      sudo install -d -o \"\${OWNER%:*}\" -g \"\${OWNER#*:}\" '$REMOTE_DIR'
+      sudo install -o \"\${OWNER%:*}\" -g \"\${OWNER#*:}\" -m 644 /tmp/ownsee.apk '$REMOTE_DIR/ownsee.apk.tmp'
+      sudo mv '$REMOTE_DIR/ownsee.apk.tmp' '$REMOTE_DIR/ownsee.apk'
+      sudo install -o \"\${OWNER%:*}\" -g \"\${OWNER#*:}\" -m 644 /tmp/ownsee.json '$REMOTE_DIR/ownsee.json'
+      rm -f /tmp/ownsee.apk /tmp/ownsee.json
+    "
+  fi
   echo "Synced OwnSee $NAME ($CODE) to $HUB_DEPLOY_HOST:$REMOTE_DIR/"
 fi

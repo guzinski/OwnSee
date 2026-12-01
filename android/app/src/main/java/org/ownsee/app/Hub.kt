@@ -99,10 +99,11 @@ class HubClient(
         "$baseUrl/go2rtc/api/frame.jpeg?src=${enc(streamId)}"
 
     /** A recording as a stream; [offsetSec] > 0 starts that far into the file. */
-    fun playbackUrl(cameraId: String, seg: Segment, offsetSec: Long = 0): String =
+    fun playbackUrl(cameraId: String, seg: Segment, offsetSec: Long = 0, sd: Boolean = false): String =
         "$baseUrl/api/playback?camera=${enc(cameraId)}&file=${enc(seg.fileName)}" +
             "&begin=${enc(seg.begin)}&end=${enc(seg.end)}" +
-            (if (offsetSec > 0) "&offset=$offsetSec" else "")
+            (if (offsetSec > 0) "&offset=$offsetSec" else "") +
+            (if (sd) "&quality=sd" else "")
 
     /** The same recording as a file download (see Downloads). */
     fun downloadUrl(cameraId: String, seg: Segment): String = playbackUrl(cameraId, seg) + "&download=1"

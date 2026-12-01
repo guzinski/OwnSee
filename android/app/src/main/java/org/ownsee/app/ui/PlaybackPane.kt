@@ -255,6 +255,7 @@ fun RecordingPlayer(
     start: Int,
     paused: Boolean,
     offsetSec: Long = 0, // the first segment starts this far in (a seek past the buffer)
+    sd: Boolean = false,
     onSegment: (Int) -> Unit,
     onPlayer: (ExoPlayer?) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -264,9 +265,9 @@ fun RecordingPlayer(
     val started = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
     val report by rememberUpdatedState(onSegment)
     val reportPlayer by rememberUpdatedState(onPlayer)
-    var status by remember(segments, start, offsetSec) { mutableStateOf<Int?>(R.string.loading_recording) }
+    var status by remember(segments, start, offsetSec, sd) { mutableStateOf<Int?>(R.string.loading_recording) }
 
-    val player = remember(segments, start, offsetSec, started) {
+    val player = remember(segments, start, offsetSec, sd, started) {
         if (!started) null
         else ExoPlayer.Builder(ctx)
             // Keep 2 minutes already watched (like the web), so seeking back
@@ -285,7 +286,7 @@ fun RecordingPlayer(
                     segments.drop(start).mapIndexed { i, seg ->
                         val skip = if (i == 0) offsetSec else 0L
                         val item = MediaItem.Builder()
-                            .setUri(hub.playbackUrl(camera.id, seg, skip))
+                            .setUri(hub.playbackUrl(camera.id, seg, skip, sd))
                             .setMediaId((start + i).toString())
                             .build()
                         val lengthUs = (seg.durationSec - skip).coerceAtLeast(1L) * 1_000_000L

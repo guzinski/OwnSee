@@ -35,12 +35,49 @@ const blocksEl = $("blocks");
 const blocksTitle = $("blocks-title");
 const ptzToggle = $("ptz-toggle");
 const ptzPad = $("ptz-pad");
+const qualityBtn = $("quality");
 
 let cameras = [];
 let currentCam = null;
 let date = ""; // selected day, YYYY-MM-DD
 let recordings = []; // that day's segments, sorted by start time
 let playingIndex = -1; // into recordings; -1 means live
+let sdMode = localStorage.getItem("ownsee_sd") === "1";
+
+// Auto-hide stage controls after a few seconds of playback (like YouTube/Netflix).
+const CONTROLS_HIDE_MS = 3500;
+let controlsTimer = null;
+
+function shouldKeepControls() {
+  if (seeking) return true;
+  const vid = mount.querySelector("video");
+  return !!(playingIndex >= 0 && vid?.paused);
+}
+
+function hideControls() {
+  clearTimeout(controlsTimer);
+  controlsTimer = null;
+  if (!shouldKeepControls()) stage.classList.add("controls-hidden");
+}
+
+function showControls(autoHide = true) {
+  clearTimeout(controlsTimer);
+  controlsTimer = null;
+  stage.classList.remove("controls-hidden");
+  if (autoHide && !shouldKeepControls()) {
+    controlsTimer = setTimeout(hideControls, CONTROLS_HIDE_MS);
+  }
+}
+
+function renderQuality() {
+  qualityBtn.textContent = sdMode ? "SD" : "HD";
+  qualityBtn.setAttribute("aria-pressed", String(sdMode));
+  const label = t(sdMode ? "qualityHd" : "qualitySd");
+  qualityBtn.setAttribute("aria-label", label);
+  qualityBtn.title = label;
+}
+renderQuality();
+stage.querySelector(".stage-bar").addEventListener("pointerdown", () => showControls());
 
 // Dates are ISO (YYYY-MM-DD) in the NVR's local wall-clock time. Never use
 // toISOString() here: it's UTC and can be a day ahead in the evening.
@@ -121,7 +158,7 @@ function showLive() {
   playingIndex = -1;
   mount.replaceChildren();
   resetZoom();
-  const player = makePlayer(streamFor(currentCam, "main"));
+  const player = makePlayer(streamFor(currentCam, sdMode ? "sub" : "main"));
   mount.append(player);
   if (player.video) player.video.controls = false; // the stage has its own
   stageTitle.hidden = false; // empty spacer: no camera name over the video
@@ -132,6 +169,7 @@ function showLive() {
   downloadBtn.hidden = true;
   saveBtn.hidden = false;
   showPtz();
+  showControls();
   renderHours();
   renderBlocks();
 }
@@ -291,11 +329,16 @@ function pointerEnd(e) {
   tapStart = null;
   if (moved || !quick) return;
   // Double tap: zoom in on that spot, or back out if already zoomed.
+  // Single tap: show or hide the video controls.
   if (e.timeStamp - lastTap.t < 350 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 40) {
     if (zoom.s > 1) resetZoom();
     else zoomAt(ZOOM_STEP, e.clientX, e.clientY);
     lastTap = { t: 0, x: 0, y: 0 };
-  } else lastTap = { t: e.timeStamp, x: e.clientX, y: e.clientY };
+  } else {
+    lastTap = { t: e.timeStamp, x: e.clientX, y: e.clientY };
+    if (stage.classList.contains("controls-hidden")) showControls();
+    else hideControls();
+  }
 }
 for (const ev of ["pointerup", "pointercancel"]) mount.addEventListener(ev, pointerEnd);
 mount.addEventListener("dblclick", (e) => e.preventDefault());
@@ -491,8 +534,12 @@ function playIndex(i, offset = 0) {
   video.addEventListener("playing", () => {
     msg.remove();
     setPauseIcon(false);
+    showControls();
   });
-  video.addEventListener("pause", () => setPauseIcon(true));
+  video.addEventListener("pause", () => {
+    setPauseIcon(true);
+    showControls(false);
+  });
   video.addEventListener("error", () => {
     const e = video.error;
     const why = { 1: "playAborted", 2: "playNetwork", 3: "playDecode", 4: "playFormat" };
@@ -505,6 +552,8 @@ function playIndex(i, offset = 0) {
   });
   const q = new URLSearchParams({ camera: currentCam.id, file: rec.fileName, begin: rec.begin, end: rec.end });
   if (offset > 0) q.set("offset", String(offset));
+  if (sdMode) q.set("quality", "sd");
+  showControls();
   streamIntoVideo(video, `/api/playback?${q}`, msg);
 }
 
@@ -534,10 +583,12 @@ function attachSeek(video, max) {
 
 seek.addEventListener("input", () => {
   seeking = true;
+  showControls(false);
   seekTime.textContent = `${clock(Number(seek.value))} / ${clock(Number(seek.max))}`;
 });
 seek.addEventListener("change", () => {
   seeking = false;
+  showControls();
   const video = mount.querySelector("video");
   if (!video || playingIndex < 0) return;
   const want = Number(seek.value) - segOffset; // in the stream's own clock
@@ -559,6 +610,23 @@ pauseBtn.addEventListener("click", () => {
   if (video) video.paused ? video.play().catch(() => {}) : video.pause();
 });
 backLive.addEventListener("click", showLive);
+qualityBtn.addEventListener("click", () => {
+  sdMode = !sdMode;
+  localStorage.setItem("ownsee_sd", sdMode ? "1" : "0");
+  renderQuality();
+  showControls();
+  if (!currentCam) return;
+  if (playingIndex < 0) {
+    showLive();
+  } else {
+    const video = mount.querySelector("video");
+    const pos = video ? Math.floor(segOffset + video.currentTime) : segOffset;
+    const wasPaused = video?.paused ?? false;
+    const last = Math.max(0, Math.floor(Number(seek.max)) - 2);
+    playIndex(playingIndex, Math.min(Math.max(0, pos), last));
+    if (wasPaused) mount.querySelector("video")?.addEventListener("playing", (e) => e.target.pause(), { once: true });
+  }
+});
 
 function clickDownload(href, name) {
   const a = document.createElement("a");
